@@ -1,0 +1,1087 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NovaPrism Launcher</title>
+  <link rel="icon" type="image/svg+xml" href="assets/novaprism.svg" />
+  <link rel="icon" type="image/png" href="assets/novaprism.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body data-accent="emerald" data-glass="on" data-boot="splash">
+  <!-- Zero-lag 60fps Canvas Startup Splash -->
+  <div id="splash-intro" class="splash-intro" aria-hidden="true">
+    <canvas id="splash-canvas" class="splash-canvas"></canvas>
+  </div>
+
+  <!-- Ambient Background Glows & Custom Wallpaper -->
+  <div class="ambient-bg" aria-hidden="true">
+    <div id="app-wallpaper-layer" class="app-wallpaper-layer"></div>
+    <div id="app-wallpaper-dim" class="app-wallpaper-dim"></div>
+    <div class="orb orb-1"></div>
+    <div class="orb orb-2"></div>
+    <div class="orb orb-3"></div>
+  </div>
+
+  <div class="app-shell">
+    <!-- Custom Native-Chrome Titlebar -->
+    <header class="titlebar">
+      <div class="titlebar-brand">
+        <div class="prism-logo">
+          <svg viewBox="0 0 32 32" fill="none">
+            <path d="M16 3L29 10.5V21.5L16 29L3 21.5V10.5L16 3Z" stroke="url(#prismGrad)" stroke-width="2.2" fill="url(#prismFill)"/>
+            <path d="M16 3V16M16 16L29 10.5M16 16L3 10.5M16 16V29" stroke="rgba(255,255,255,0.45)" stroke-width="1.4"/>
+            <defs>
+              <linearGradient id="prismGrad" x1="3" y1="3" x2="29" y2="29" gradientUnits="userSpaceOnUse">
+                <stop stop-color="#6ee7b7"/>
+                <stop offset="0.5" stop-color="#38bdf8"/>
+                <stop offset="1" stop-color="#a78bfa"/>
+              </linearGradient>
+              <linearGradient id="prismFill" x1="3" y1="3" x2="29" y2="29" gradientUnits="userSpaceOnUse">
+                <stop stop-color="rgba(52,211,153,0.28)"/>
+                <stop offset="1" stop-color="rgba(139,92,246,0.22)"/>
+              </linearGradient>
+            </defs>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-name">NovaPrism</span>
+          <span class="brand-badge">LAUNCHER</span>
+        </div>
+      </div>
+
+      <!-- Global Task / Launch Progress Pill -->
+      <div id="global-task-pill" class="task-pill hidden">
+        <div class="task-spinner"></div>
+        <div class="task-info">
+          <span id="global-task-text">Подготовка...</span>
+          <div class="task-bar"><div id="global-task-bar-fill" class="task-bar-fill"></div></div>
+        </div>
+      </div>
+
+      <div class="titlebar-controls no-drag">
+        <button class="win-btn" id="btn-minimize" title="Свернуть">
+          <svg viewBox="0 0 12 12"><rect x="2" y="5.5" width="8" height="1.2" rx="0.6" fill="currentColor"/></svg>
+        </button>
+        <button class="win-btn" id="btn-maximize" title="Развернуть">
+          <svg viewBox="0 0 12 12"><rect x="2.2" y="2.2" width="7.6" height="7.6" rx="1.2" stroke="currentColor" stroke-width="1.3" fill="none"/></svg>
+        </button>
+        <button class="win-btn win-close" id="btn-close" title="Закрыть">
+          <svg viewBox="0 0 12 12"><path d="M2.5 2.5L9.5 9.5M9.5 2.5L2.5 9.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <!-- Left Glass Sidebar -->
+      <aside class="sidebar">
+        <nav class="nav-list">
+          <button class="nav-item active" data-view="instances">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>
+            <span data-i18n="nav_instances">Сборки</span>
+          </button>
+          <button class="nav-item" data-view="presets">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>
+            <span>Пресеты сборок</span>
+          </button>
+          <button class="nav-item" data-view="mods">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+            <span data-i18n="nav_mods">Моды и Пакеты</span>
+          </button>
+          <button class="nav-item" data-view="accounts">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="5" width="20" height="14" rx="3"/><circle cx="8.5" cy="12" r="2.5"/><path d="M14 10h5M14 14h3"/></svg>
+            <span data-i18n="nav_accounts">Карты аккаунтов</span>
+          </button>
+          <button class="nav-item" data-view="console">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+            <span data-i18n="nav_console">Консоль</span>
+            <span id="running-badge" class="nav-pill hidden">LIVE</span>
+          </button>
+          <button class="nav-item" data-view="settings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span data-i18n="nav_settings">Настройки</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-spacer"></div>
+
+        <!-- Mini Active Account Card -->
+        <div id="sidebar-account-card" class="mini-account-card" title="Переключить аккаунт">
+          <div class="mini-avatar-wrap" id="sidebar-avatar"></div>
+          <div class="mini-account-meta">
+            <div class="mini-account-name" id="sidebar-account-name">Нет аккаунта</div>
+            <div class="mini-account-type" id="sidebar-account-type">Нажмите для входа</div>
+          </div>
+          <svg class="mini-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+        </div>
+        <div class="sidebar-creator">by <span>Levas_Ananas</span></div>
+      </aside>
+
+      <!-- Main Viewport -->
+      <main class="main-content">
+        <!-- VIEW: INSTANCES -->
+        <section id="view-instances" class="view active">
+          <div class="view-header">
+            <div>
+              <h1 data-i18n="instances_title">Мои сборки</h1>
+              <p class="subtitle" data-i18n="instances_sub">Управляйте версиями, модлоадерами и модами в изолированных профилях</p>
+            </div>
+            <div class="header-actions">
+              <button class="btn btn-glass" id="btn-import-prism" title="Импорт из Prism Launcher">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span>Импорт Prism</span>
+              </button>
+              <button class="btn btn-glass" id="btn-import-mrpack">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                <span>.mrpack</span>
+              </button>
+              <button class="btn btn-primary" id="btn-new-instance">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                <span data-i18n="create_instance">Создать сборку</span>
+              </button>
+            </div>
+          </div>
+
+          <div id="hero-instance-container"></div>
+
+          <div class="toolbar-row">
+            <div class="search-box">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input type="text" id="instance-search" placeholder="Поиск по сборкам..." />
+            </div>
+            <div class="filter-chips" id="instance-loader-filter">
+              <button class="chip active" data-loader="">Все</button>
+              <button class="chip" data-loader="fabric">Fabric</button>
+              <button class="chip" data-loader="neoforge">NeoForge</button>
+              <button class="chip" data-loader="forge">Forge</button>
+              <button class="chip" data-loader="quilt">Quilt</button>
+              <button class="chip" data-loader="vanilla">Vanilla</button>
+            </div>
+          </div>
+
+          <div id="instances-grid" class="instances-grid"></div>
+        </section>
+
+        <!-- VIEW: SMART PRESETS -->
+        <section id="view-presets" class="view">
+          <div class="view-header">
+            <div>
+              <h1>Умные пресеты сборок</h1>
+              <p class="subtitle">Добавляйте любые моды в пресет — лаунчер сам подберёт совместимую версию Minecraft, Fabric/NeoForge/Forge и версии модов</p>
+            </div>
+            <div class="header-actions">
+              <button class="btn btn-primary" id="btn-new-preset">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                <span>Новый пресет</span>
+              </button>
+            </div>
+          </div>
+          <div id="presets-grid" class="instances-grid"></div>
+        </section>
+
+        <!-- VIEW: MODS & CONTENT BROWSER -->
+        <section id="view-mods" class="view">
+          <div class="view-header">
+            <div>
+              <h1 data-i18n="mods_title">Каталог модов и паков</h1>
+              <p class="subtitle">Modrinth & CurseForge с фильтрами, автоустановкой зависимостей и автообновлением</p>
+            </div>
+            <div class="header-actions">
+              <div class="target-inst-pill rich-select-wrap" id="wrap-target-instance">
+                <span>Сборка:</span>
+                <select id="mod-target-instance" class="hidden"></select>
+                <button type="button" class="rich-select-btn" id="btn-target-instance"></button>
+                <div class="rich-select-menu glass-panel hidden" id="menu-target-instance"></div>
+              </div>
+              <div class="target-inst-pill rich-select-wrap" id="wrap-target-preset">
+                <span>В пресет:</span>
+                <select id="mod-target-preset" class="hidden"></select>
+                <button type="button" class="rich-select-btn" id="btn-target-preset"></button>
+                <div class="rich-select-menu glass-panel hidden" id="menu-target-preset"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="mods-filter-bar glass-panel">
+            <div class="search-box large">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <input type="text" id="mod-search-input" placeholder="Найти Sodium, Iris, JEI, Create, Distant Horizons..." />
+              <button class="btn btn-primary btn-sm" id="btn-mod-search">Найти</button>
+            </div>
+
+            <div class="mods-filters-row">
+              <div class="filter-group">
+                <label>Источник</label>
+                <div class="segmented" id="mod-source-seg">
+                  <button class="seg-btn active" data-val="all">Все</button>
+                  <button class="seg-btn" data-val="modrinth">Modrinth</button>
+                  <button class="seg-btn" data-val="curseforge">CurseForge</button>
+                </div>
+              </div>
+
+              <div class="filter-group">
+                <label>Тип</label>
+                <select id="mod-type-select">
+                  <option value="mod">Моды</option>
+                  <option value="modpack">Модпаки</option>
+                  <option value="resourcepack">Ресурспаки</option>
+                  <option value="shader">Шейдеры</option>
+                </select>
+              </div>
+
+              <div class="filter-group">
+                <label>Версия MC</label>
+                <select id="mod-mc-version">
+                  <option value="">Любая</option>
+                </select>
+              </div>
+
+              <div class="filter-group">
+                <label>Лоадер</label>
+                <select id="mod-loader-select">
+                  <option value="">Любой</option>
+                  <option value="fabric">Fabric</option>
+                  <option value="neoforge">NeoForge</option>
+                  <option value="forge">Forge</option>
+                  <option value="quilt">Quilt</option>
+                </select>
+              </div>
+
+              <div class="filter-group">
+                <label>Категория</label>
+                <select id="mod-category-select">
+                  <option value="">Все категории</option>
+                </select>
+              </div>
+
+              <div class="filter-group">
+                <label>Сортировка</label>
+                <select id="mod-sort-select">
+                  <option value="downloads">По скачиваниям</option>
+                  <option value="relevance">По релевантности</option>
+                  <option value="updated">Недавно обновлённые</option>
+                  <option value="newest">Новые</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div id="mods-source-notice" class="notice-banner hidden"></div>
+          <div id="mods-results-grid" class="mods-results-grid"></div>
+          <div class="pagination-row">
+            <button class="btn btn-glass" id="btn-mods-prev" disabled>← Назад</button>
+            <span id="mods-page-label" class="muted">Страница 1</span>
+            <button class="btn btn-glass" id="btn-mods-next">Вперёд →</button>
+          </div>
+        </section>
+
+        <!-- VIEW: ACCOUNT CARDS -->
+        <section id="view-accounts" class="view">
+          <div class="view-header">
+            <div>
+              <h1 data-i18n="accounts_title">Карты аккаунтов</h1>
+              <p class="subtitle">Официальные аккаунты Microsoft и мгновенные Offline-профили без привязки к Microsoft</p>
+            </div>
+            <div class="header-actions">
+              <button class="btn btn-glass" id="btn-add-offline">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                <span>+ Offline аккаунт</span>
+              </button>
+              <button class="btn btn-primary" id="btn-add-microsoft">
+                <svg viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="3" width="8.5" height="8.5" rx="1"/><rect x="12.5" y="3" width="8.5" height="8.5" rx="1"/><rect x="3" y="12.5" width="8.5" height="8.5" rx="1"/><rect x="12.5" y="12.5" width="8.5" height="8.5" rx="1"/></svg>
+                <span>+ Войти в Microsoft</span>
+              </button>
+            </div>
+          </div>
+
+          <div id="account-cards-grid" class="account-cards-grid"></div>
+        </section>
+
+        <!-- VIEW: CONSOLE -->
+        <section id="view-console" class="view">
+          <div class="view-header">
+            <div>
+              <h1>Консоль игры</h1>
+              <p class="subtitle">Потоковые логи запуска, ошибки модов и управление активными процессами</p>
+            </div>
+            <div class="header-actions">
+              <select id="console-level-filter">
+                <option value="ALL">Все сообщения</option>
+                <option value="WARN">WARN и выше</option>
+                <option value="ERROR">Только ERROR</option>
+              </select>
+              <button class="btn btn-glass" id="btn-analyze-crash">Анализ краша</button>
+              <button class="btn btn-glass" id="btn-copy-logs">Копировать</button>
+              <button class="btn btn-glass" id="btn-clear-logs">Очистить</button>
+              <button class="btn btn-danger hidden" id="btn-stop-game">Остановить игру</button>
+            </div>
+          </div>
+          <div id="crash-diagnostic-box" class="crash-diagnostic-box glass-panel hidden"></div>
+          <div id="console-output" class="console-output glass-panel"></div>
+        </section>
+
+        <!-- VIEW: SETTINGS -->
+        <section id="view-settings" class="view">
+          <div class="view-header">
+            <div>
+              <h1>Настройки и кастомизация</h1>
+              <p class="subtitle">Полная настройка внешнего вида, обоев, стекла, шрифтов, JVM и API</p>
+            </div>
+            <div class="header-actions">
+              <button class="btn btn-glass" id="btn-reset-ui-theme">Сбросить тему</button>
+              <button class="btn btn-primary" id="btn-save-settings">Сохранить настройки</button>
+            </div>
+          </div>
+
+          <div class="settings-grid">
+            <div class="glass-panel settings-card">
+              <h3>Цвета и фон лаунчера</h3>
+              <div class="setting-col">
+                <div class="setting-title">Быстрые пресеты стиля</div>
+                <div class="filter-chips" id="ui-theme-presets">
+                  <button type="button" class="chip" data-preset="default">NovaPrism</button>
+                  <button type="button" class="chip" data-preset="amoled">AMOLED Cyber</button>
+                  <button type="button" class="chip" data-preset="neon">Frosted Neon</button>
+                  <button type="button" class="chip" data-preset="minimal">Minimal Square</button>
+                  <button type="button" class="chip" data-preset="sakura">Sakura Glass</button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Акцентный цвет</div>
+                  <div class="setting-desc">Готовые палитры или свой градиент</div>
+                </div>
+                <div class="accent-swatches" id="settings-accent-swatches">
+                  <button type="button" class="swatch emerald" data-accent="emerald" title="Emerald"></button>
+                  <button type="button" class="swatch violet" data-accent="violet" title="Violet"></button>
+                  <button type="button" class="swatch cyan" data-accent="cyan" title="Cyan"></button>
+                  <button type="button" class="swatch amber" data-accent="amber" title="Amber"></button>
+                  <button type="button" class="swatch rose" data-accent="rose" title="Rose"></button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Свой градиент акцента</div>
+                  <div class="setting-desc">Любые два цвета для кнопок и свечения</div>
+                </div>
+                <div class="res-inputs">
+                  <input type="color" id="set-custom-accent-1" value="#10b981" class="color-picker" title="Основной акцент" />
+                  <input type="color" id="set-custom-accent-2" value="#38bdf8" class="color-picker" title="Второй цвет градиента" />
+                </div>
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Базовая палитра фона</div>
+                  <div class="setting-desc">Оттенок тёмного пространства</div>
+                </div>
+                <select id="set-base-theme">
+                  <option value="obsidian">Obsidian (стандарт)</option>
+                  <option value="amoled">AMOLED Чёрный</option>
+                  <option value="midnight">Midnight Blue</option>
+                  <option value="slate">Deep Slate</option>
+                  <option value="graphite">Warm Graphite</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Режим фона</div>
+                  <div class="setting-desc">Неоновые сферы, чистый цвет или свои обои/видео</div>
+                </div>
+                <select id="set-bg-mode">
+                  <option value="orbs">Неоновые сферы</option>
+                  <option value="solid">Чистый фон</option>
+                  <option value="image">Своя картинка / GIF</option>
+                  <option value="video">Своё видео (MP4/WebM)</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <button type="button" class="btn btn-glass btn-sm" id="btn-upload-wallpaper">Загрузить обои / GIF / Видео</button>
+                <button type="button" class="btn btn-glass btn-sm" id="btn-clear-wallpaper">Убрать обои</button>
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Адаптивные цвета под фон</div>
+                  <div class="setting-desc">Кнопки и акценты подстраиваются под обои и видео с сохранением контраста</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="set-adaptive-palette" checked />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Размытие обоев: <strong id="bg-blur-label">0 px</strong></div>
+                </div>
+                <input type="range" id="set-bg-blur" min="0" max="40" step="1" value="0" />
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Затемнение обоев: <strong id="bg-dim-label">55%</strong></div>
+                </div>
+                <input type="range" id="set-bg-dim" min="15" max="95" step="5" value="55" />
+              </div>
+            </div>
+
+            <div class="glass-panel settings-card">
+              <h3>Стекло, форма и макет</h3>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Эффект матового стекла (Blur)</div>
+                  <div class="setting-desc">Полупрозрачные панели с размытием фона</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="set-glass-blur" checked />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Сила размытия стекла: <strong id="glass-strength-label">20 px</strong></div>
+                </div>
+                <input type="range" id="set-glass-strength" min="0" max="32" step="2" value="20" />
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Непрозрачность панелей: <strong id="card-opacity-label">62%</strong></div>
+                </div>
+                <input type="range" id="set-card-opacity" min="30" max="95" step="3" value="62" />
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Скругление углов: <strong id="radius-label">16 px</strong></div>
+                </div>
+                <input type="range" id="set-border-radius" min="4" max="26" step="2" value="16" />
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Шрифт интерфейса</div>
+                </div>
+                <select id="set-font-preset">
+                  <option value="sans">Современный (Segoe / Inter)</option>
+                  <option value="rounded">Мягкий (Comfort / Rounded)</option>
+                  <option value="mono">Технический (JetBrains Mono)</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Масштаб интерфейса: <strong id="ui-scale-label">100%</strong></div>
+                </div>
+                <input type="range" id="set-ui-scale" min="85" max="115" step="5" value="100" />
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Компактное боковое меню</div>
+                  <div class="setting-desc">Узкая панель только с иконками</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="set-compact-sidebar" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Плавные анимации</div>
+                  <div class="setting-desc">Переходы, блики и движение сфер</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="set-animations" checked />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Показывать Snapshots</div>
+                  <div class="setting-desc">Отображать тестовые версии Minecraft при создании сборки</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="set-snapshots" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+            </div>
+
+            <div class="glass-panel settings-card">
+              <h3>Java и производительность</h3>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Выделение RAM: <strong id="ram-value-label">4096 MB</strong></div>
+                  <div class="setting-desc">Рекомендуется 4–8 GB для сборок с модами</div>
+                </div>
+                <input type="range" id="set-ram-mb" min="1024" max="16384" step="512" value="4096" />
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Режим Java Runtime</div>
+                  <div class="setting-desc">Автоматическая загрузка нужной Java (8/17/21) или свой путь</div>
+                </div>
+                <select id="set-java-mode">
+                  <option value="auto">Авто (рекомендуется)</option>
+                  <option value="custom">Свой javaw.exe / java.exe</option>
+                </select>
+              </div>
+              <div class="setting-row" id="custom-java-row">
+                <input type="text" id="set-custom-java" placeholder="C:\Program Files\Java\jdk-21\bin\java.exe" class="full-input" />
+                <button class="btn btn-glass btn-sm" id="btn-browse-java">Обзор</button>
+              </div>
+              <div class="setting-col">
+                <div class="setting-title">Пресеты оптимизации JVM (GC)</div>
+                <div class="filter-chips" id="jvm-preset-chips">
+                  <button type="button" class="chip-btn" data-jvm-preset="aikar">Aikar (Моды)</button>
+                  <button type="button" class="chip-btn" data-jvm-preset="zgc">ZGC Gen (Java 21+)</button>
+                  <button type="button" class="chip-btn" data-jvm-preset="shenandoah">Shenandoah GC</button>
+                  <button type="button" class="chip-btn" data-jvm-preset="g1gc">G1GC Базовый</button>
+                  <button type="button" class="chip-btn" data-jvm-preset="lite">Лёгкий (Слабый ПК)</button>
+                </div>
+              </div>
+              <div class="setting-col">
+                <div class="setting-title">Аргументы JVM по умолчанию</div>
+                <input type="text" id="set-jvm-args" class="full-input" />
+              </div>
+              <div class="setting-col">
+                <div class="field-header-row">
+                  <div class="setting-title">Установленные Java Runtimes</div>
+                  <button type="button" class="btn btn-glass btn-sm" id="btn-refresh-javas">Обновить список</button>
+                </div>
+                <div id="java-runtimes-list" class="java-runtimes-list"></div>
+              </div>
+            </div>
+
+            <div class="glass-panel settings-card">
+              <h3>Моды и автообновления</h3>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Автообновление модов перед запуском</div>
+                  <div class="setting-desc">Проверять и обновлять моды с Modrinth и CurseForge перед стартом</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="set-autoupdate-launch" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Автобэкап миров перед обновлением модов</div>
+                  <div class="setting-desc">Создавать ZIP-копии миров перед массовым обновлением модов</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="set-autobackup-update" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Сворачивать/закрывать окно при запуске</div>
+                  <div class="setting-desc">Освобождает ресурсы пока открыт Minecraft</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="set-close-on-launch" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="setting-col">
+                <div class="setting-title">CurseForge API Key (опционально)</div>
+                <div class="setting-desc">По умолчанию используется встроенный шлюз api.curse.tools; свой ключ нужен только при желании прямого доступа</div>
+                <input type="password" id="set-cf-key" placeholder="Оставьте пустым для работы из коробки" class="full-input" />
+              </div>
+            </div>
+
+            <div class="glass-panel settings-card">
+              <h3>Окно игры, интеграции и авторство</h3>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Язык интерфейса</div>
+                  <div class="setting-desc">Автоопределение по языку Windows (Русский / English)</div>
+                </div>
+                <select id="set-language">
+                  <option value="auto">Авто (как в системе)</option>
+                  <option value="ru">Русский</option>
+                  <option value="en">English</option>
+                </select>
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Сворачивать в трей при закрытии</div>
+                  <div class="setting-desc">Нажатие на крестик прячет окно в системный трей для быстрого запуска сборок</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="set-minimize-to-tray" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-title">Discord Rich Presence</div>
+                  <div class="setting-desc">Показывать текущую сборку и время игры в вашем профиле Discord</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="set-discord-rpc" />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="setting-row">
+                <div class="setting-title">Разрешение окна Minecraft</div>
+                <div class="res-inputs">
+                  <input type="number" id="set-win-w" value="1280" min="640" max="3840" />
+                  <span>×</span>
+                  <input type="number" id="set-win-h" value="720" min="480" max="2160" />
+                </div>
+              </div>
+              <div class="creator-about-card">
+                <img src="assets/novaprism.svg" alt="NovaPrism" />
+                <div>
+                  <div class="setting-title">NovaPrism Launcher v1.0.0</div>
+                  <div class="setting-desc">Создатель: <strong class="creator-name">Levas_Ananas</strong></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- MODAL: CREATE INSTANCE -->
+  <div id="modal-create-instance" class="modal-backdrop hidden">
+    <div class="modal glass-panel">
+      <div class="modal-header">
+        <h2>Новая сборка Minecraft</h2>
+        <button class="modal-close" data-close="modal-create-instance">✕</button>
+      </div>
+      <div class="modal-body">
+        <label class="field">
+          <span>Название сборки</span>
+          <input type="text" id="new-inst-name" placeholder="Например: Better Fabric 1.21" />
+        </label>
+        <div class="field-row">
+          <label class="field">
+            <span>Версия Minecraft</span>
+            <select id="new-inst-mc"></select>
+          </label>
+          <label class="field">
+            <span>Модлоадер</span>
+            <select id="new-inst-loader">
+              <option value="fabric">Fabric</option>
+              <option value="neoforge">NeoForge</option>
+              <option value="forge">Forge</option>
+              <option value="quilt">Quilt</option>
+              <option value="vanilla">Vanilla (без модов)</option>
+            </select>
+          </label>
+        </div>
+        <label class="field" id="new-inst-loader-ver-field">
+          <span>Версия модлоадера</span>
+          <select id="new-inst-loader-ver"><option value="">Последняя стабильная</option></select>
+        </label>
+        <div class="field">
+          <span>Иконка сборки</span>
+          <div class="icon-picker-grid" id="new-inst-icons"></div>
+        </div>
+        <div class="field">
+          <span>Цвет обложки карточки</span>
+          <div class="accent-swatches" id="new-inst-covers">
+            <button type="button" class="swatch emerald active" data-cover="emerald"></button>
+            <button type="button" class="swatch violet" data-cover="violet"></button>
+            <button type="button" class="swatch cyan" data-cover="cyan"></button>
+            <button type="button" class="swatch amber" data-cover="amber"></button>
+            <button type="button" class="swatch rose" data-cover="rose"></button>
+            <button type="button" class="swatch indigo" data-cover="indigo"></button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-glass" data-close="modal-create-instance">Отмена</button>
+        <button class="btn btn-primary" id="btn-confirm-create-inst">Создать</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: ADD OFFLINE ACCOUNT -->
+  <div id="modal-offline-account" class="modal-backdrop hidden">
+    <div class="modal glass-panel modal-sm">
+      <div class="modal-header">
+        <h2>Новый Offline аккаунт</h2>
+        <button class="modal-close" data-close="modal-offline-account">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted">Работает полностью автономно — привязка к Microsoft не требуется.</p>
+        <label class="field">
+          <span>Игровой никнейм (2–24 символа, латиница/цифры/_)</span>
+          <input type="text" id="offline-username-input" placeholder="Steve_Pro" maxlength="24" />
+        </label>
+        <div class="field">
+          <span>Оформление карты аккаунта</span>
+          <div class="accent-swatches" id="offline-card-themes">
+            <button type="button" class="swatch violet active" data-theme="violet"></button>
+            <button type="button" class="swatch emerald" data-theme="emerald"></button>
+            <button type="button" class="swatch cyan" data-theme="cyan"></button>
+            <button type="button" class="swatch amber" data-theme="amber"></button>
+            <button type="button" class="swatch rose" data-theme="rose"></button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-glass" data-close="modal-offline-account">Отмена</button>
+        <button class="btn btn-primary" id="btn-confirm-offline">Создать карту</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: INSTANCE DETAILS & MOD UPDATER -->
+  <div id="modal-instance-detail" class="modal-backdrop hidden">
+    <div class="modal glass-panel modal-lg">
+      <div class="modal-header">
+        <div class="inst-modal-title">
+          <div id="detail-inst-badge" class="loader-badge">FABRIC</div>
+          <div>
+            <h2 id="detail-inst-name">Instance</h2>
+            <span id="detail-inst-meta" class="muted">1.21.1</span>
+          </div>
+        </div>
+        <div class="header-actions">
+          <button class="btn btn-primary btn-sm" id="btn-detail-play"><svg viewBox="0 0 24 24" fill="currentColor" style="width:14px;height:14px"><polygon points="6 4 20 12 6 20 6 4"/></svg> Играть</button>
+          <button class="modal-close" data-close="modal-instance-detail">✕</button>
+        </div>
+      </div>
+      <div class="modal-tabs">
+        <button class="tab-btn active" data-tab="mods">Моды</button>
+        <button class="tab-btn" data-tab="worlds">Миры</button>
+        <button class="tab-btn" data-tab="servers">Серверы</button>
+        <button class="tab-btn" data-tab="packs">Ресурсы и Шейдеры</button>
+        <button class="tab-btn" data-tab="screenshots">Скриншоты</button>
+        <button class="tab-btn" data-tab="settings">Параметры</button>
+      </div>
+      <div class="modal-body">
+        <div id="detail-tab-mods" class="tab-pane active">
+          <div class="detail-mods-toolbar">
+            <input type="text" id="detail-mod-filter" placeholder="Фильтр установленных модов..." />
+            <div class="header-actions">
+              <button class="btn btn-glass btn-sm" id="btn-detail-add-mods">+ Скачать моды</button>
+              <button class="btn btn-glass btn-sm" id="btn-check-updates">Проверить обновления</button>
+              <button class="btn btn-primary btn-sm hidden" id="btn-apply-updates">Обновить все</button>
+            </div>
+          </div>
+          <div id="detail-mods-list" class="detail-mods-list"></div>
+        </div>
+
+        <div id="detail-tab-worlds" class="tab-pane">
+          <div class="detail-mods-toolbar">
+            <span class="muted">Quick Play прямо в мир и управление ZIP-бэкапами</span>
+            <button class="btn btn-glass btn-sm" id="btn-refresh-worlds">Обновить</button>
+          </div>
+          <div id="detail-worlds-list" class="detail-mods-list"></div>
+          <h4 class="sub-section-title">Сохранённые бэкапы миров</h4>
+          <div id="detail-backups-list" class="detail-mods-list"></div>
+        </div>
+
+        <div id="detail-tab-servers" class="tab-pane">
+          <div class="detail-mods-toolbar">
+            <span class="muted">Список серверов из servers.dat с живым онлайном и пингом</span>
+            <button class="btn btn-glass btn-sm" id="btn-refresh-servers">Пинговать заново</button>
+          </div>
+          <div id="detail-servers-list" class="detail-mods-list"></div>
+        </div>
+
+        <div id="detail-tab-packs" class="tab-pane">
+          <div class="detail-mods-toolbar">
+            <div class="filter-chips" id="packs-kind-tabs">
+              <button type="button" class="chip-btn active" data-pack-kind="resourcepack">Ресурспаки</button>
+              <button type="button" class="chip-btn" data-pack-kind="shader">Шейдеры</button>
+            </div>
+            <div class="header-actions">
+              <button class="btn btn-glass btn-sm" id="btn-open-packs-dir">Открыть папку</button>
+              <button class="btn btn-glass btn-sm" id="btn-detail-add-packs">+ Скачать из каталога</button>
+            </div>
+          </div>
+          <div id="detail-packs-list" class="detail-mods-list"></div>
+        </div>
+
+        <div id="detail-tab-screenshots" class="tab-pane">
+          <div class="detail-mods-toolbar">
+            <span class="muted">Нажмите на скриншот для просмотра, копирования или установки фоном карточки</span>
+            <button class="btn btn-glass btn-sm" id="btn-open-screenshots-dir">Открыть папку</button>
+          </div>
+          <div id="detail-screenshots-grid" class="screenshots-grid"></div>
+        </div>
+
+        <div id="detail-tab-settings" class="tab-pane">
+          <div class="field-row">
+            <label class="field">
+              <span>Название</span>
+              <input type="text" id="detail-edit-name" />
+            </label>
+            <label class="field">
+              <span>RAM (MB) — пусто = глобальное (<span id="detail-ram-val">Авто</span>)</span>
+              <input type="range" id="detail-edit-ram" min="1024" max="16384" step="512" value="4096" />
+            </label>
+          </div>
+          <div class="field">
+            <div class="field-header-row">
+              <span>Иконка сборки</span>
+              <button type="button" class="btn btn-glass btn-sm" id="btn-upload-inst-icon">Загрузить картинку (PNG/JPG/SVG)</button>
+            </div>
+            <div class="icon-picker-grid" id="detail-edit-icons"></div>
+          </div>
+          <div class="field">
+            <div class="field-header-row">
+              <span>Кастомный баннер (Фото / GIF / Видео MP4, WebM)</span>
+              <div class="header-actions" style="gap:8px">
+                <button type="button" class="btn btn-glass btn-sm" id="btn-upload-inst-banner">Загрузить баннер</button>
+                <button type="button" class="btn btn-glass btn-sm" id="btn-clear-inst-banner">Сбросить</button>
+              </div>
+            </div>
+            <div id="detail-banner-preview" class="detail-banner-preview cover-emerald"></div>
+          </div>
+          <div class="field">
+            <span>Цвет обложки карточки (если нет баннера)</span>
+            <div class="accent-swatches" id="detail-edit-covers">
+              <button type="button" class="swatch emerald" data-cover="emerald"></button>
+              <button type="button" class="swatch violet" data-cover="violet"></button>
+              <button type="button" class="swatch cyan" data-cover="cyan"></button>
+              <button type="button" class="swatch amber" data-cover="amber"></button>
+              <button type="button" class="swatch rose" data-cover="rose"></button>
+              <button type="button" class="swatch indigo" data-cover="indigo"></button>
+            </div>
+          </div>
+          <label class="field">
+            <span>Дополнительные аргументы JVM</span>
+            <input type="text" id="detail-edit-jvm" placeholder="Оставьте пустым для общих настроек" />
+          </label>
+          <div class="setting-row">
+            <div>
+              <div class="setting-title">Автообновление модов для этой сборки</div>
+              <div class="setting-desc">Разрешить обновление модов перед запуском</div>
+            </div>
+            <label class="switch">
+              <input type="checkbox" id="detail-edit-autoupdate" />
+              <span class="slider"></span>
+            </label>
+          </div>
+          <div class="detail-folder-actions">
+            <button class="btn btn-glass btn-sm" id="btn-open-mc-dir">Открыть .minecraft</button>
+            <button class="btn btn-glass btn-sm" id="btn-open-mods-dir">Открыть mods</button>
+            <button class="btn btn-glass btn-sm" id="btn-export-mrpack">Экспорт .mrpack</button>
+            <button class="btn btn-glass btn-sm" id="btn-save-as-preset">Сохранить как пресет</button>
+            <button class="btn btn-glass btn-sm" id="btn-clone-inst">Клонировать</button>
+            <button class="btn btn-danger btn-sm" id="btn-delete-inst">Удалить сборку</button>
+            <button class="btn btn-primary btn-sm" id="btn-save-inst-settings">Сохранить</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: MOD PROJECT DETAILS -->
+  <div id="modal-mod-detail" class="modal-backdrop hidden">
+    <div class="modal glass-panel modal-lg">
+      <div class="modal-header">
+        <div class="mod-detail-head">
+          <img id="md-icon" class="md-icon" src="" alt="" />
+          <div>
+            <div class="md-title-row">
+              <h2 id="md-title">Mod Name</h2>
+              <span id="md-source-badge" class="source-pill">Modrinth</span>
+              <div id="md-source-switcher" class="segmented hidden"></div>
+            </div>
+            <p id="md-desc" class="muted"></p>
+          </div>
+        </div>
+        <button class="modal-close" data-close="modal-mod-detail">✕</button>
+      </div>
+      <div class="modal-body">
+        <div id="md-gallery" class="md-gallery"></div>
+        <div class="md-install-bar glass-panel">
+          <div class="field-inline">
+            <span>Версия файла:</span>
+            <select id="md-version-select"></select>
+          </div>
+          <button class="btn btn-glass" id="btn-md-add-preset">+ В пресет</button>
+          <button class="btn btn-primary" id="btn-md-install">Установить в сборку</button>
+        </div>
+        <div id="md-meta-info" class="muted md-meta-info"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: PRISM LAUNCHER IMPORTER -->
+  <div id="modal-prism-import" class="modal-backdrop hidden">
+    <div class="modal glass-panel">
+      <div class="modal-header">
+        <h2>Импорт из Prism Launcher</h2>
+        <button class="modal-close" data-close="modal-prism-import">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted">Оригинальные сборки в Prism Launcher не изменяются — создаётся чистая копия.</p>
+        <div id="prism-import-list" class="prism-import-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: CREATE PRESET -->
+  <div id="modal-create-preset" class="modal-backdrop hidden">
+    <div class="modal glass-panel modal-sm">
+      <div class="modal-header">
+        <h2>Новый пресет сборки</h2>
+        <button class="modal-close" data-close="modal-create-preset">✕</button>
+      </div>
+      <div class="modal-body">
+        <label class="field">
+          <span>Название пресета</span>
+          <input type="text" id="new-preset-name" placeholder="Например: Моя PvP / Tech сборка" />
+        </label>
+        <label class="field">
+          <span>Описание</span>
+          <input type="text" id="new-preset-desc" placeholder="Оптимизация, магия и т.д." />
+        </label>
+        <div class="field">
+          <span>Иконка</span>
+          <div class="icon-picker-grid" id="new-preset-icons"></div>
+        </div>
+        <div class="field">
+          <span>Цвет обложки</span>
+          <div class="accent-swatches" id="new-preset-covers">
+            <button type="button" class="swatch violet active" data-cover="violet"></button>
+            <button type="button" class="swatch emerald" data-cover="emerald"></button>
+            <button type="button" class="swatch cyan" data-cover="cyan"></button>
+            <button type="button" class="swatch amber" data-cover="amber"></button>
+            <button type="button" class="swatch rose" data-cover="rose"></button>
+            <button type="button" class="swatch indigo" data-cover="indigo"></button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-glass" data-close="modal-create-preset">Отмена</button>
+        <button class="btn btn-primary" id="btn-confirm-create-preset">Создать</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: PRESET EDITOR & SMART RESOLVER -->
+  <div id="modal-preset-editor" class="modal-backdrop hidden">
+    <div class="modal glass-panel modal-xl">
+      <div class="modal-header">
+        <div>
+          <h2 id="pe-title">Пресет</h2>
+          <p id="pe-desc" class="muted"></p>
+        </div>
+        <div class="header-actions">
+          <button class="btn btn-danger btn-sm" id="btn-pe-delete">Удалить пресет</button>
+          <button class="modal-close" data-close="modal-preset-editor">✕</button>
+        </div>
+      </div>
+      <div class="modal-body preset-editor-layout">
+        <!-- Left column: Mods inside preset + quick add -->
+        <div class="pe-col">
+          <div class="pe-section-title">Моды в пресете (<span id="pe-mods-count">0</span>)</div>
+          <div class="pe-quick-add">
+            <input type="text" id="pe-quick-search" placeholder="Быстро добавить мод (Sodium, Create, JEI...)" />
+            <select id="pe-quick-source">
+              <option value="all">Все</option>
+              <option value="modrinth">Modrinth</option>
+              <option value="curseforge">CurseForge</option>
+            </select>
+            <button class="btn btn-glass btn-sm" id="btn-pe-quick-search">Найти</button>
+          </div>
+          <div id="pe-quick-results" class="pe-quick-results hidden"></div>
+          <div id="pe-mods-list" class="detail-mods-list"></div>
+        </div>
+
+        <!-- Right column: Smart Auto-Resolver -->
+        <div class="pe-col glass-panel pe-resolver-box">
+          <div class="pe-section-title">Умный автоподбор версии и модлоадера</div>
+          <p class="muted">Оставьте «Авто», чтобы лаунчер сам выбрал идеальную версию Minecraft и установщик (Fabric / NeoForge / Forge / Quilt).</p>
+          <div class="field-row">
+            <label class="field">
+              <span>Версия MC</span>
+              <select id="pe-pref-mc"><option value="">Автоподбор</option></select>
+            </label>
+            <label class="field">
+              <span>Модлоадер</span>
+              <select id="pe-pref-loader">
+                <option value="">Автоподбор</option>
+                <option value="fabric">Fabric</option>
+                <option value="neoforge">NeoForge</option>
+                <option value="forge">Forge</option>
+                <option value="quilt">Quilt</option>
+              </select>
+            </label>
+          </div>
+          <button class="btn btn-primary" id="btn-pe-resolve"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:15px;height:15px"><path d="M12 3l1.8 4.8L19 9.5l-5.2 1.7L12 16l-1.8-4.8L5 9.5l5.2-1.7L12 3z"/></svg> Подобрать совместимую сборку</button>
+
+          <div id="pe-resolve-result" class="pe-resolve-result hidden">
+            <div class="pe-best-card glass-panel">
+              <div class="pe-best-head">
+                <div>
+                  <div class="hero-kicker">Подобрано автоматически</div>
+                  <div id="pe-best-summary" class="pe-best-title">MC 1.21.1 · Fabric</div>
+                </div>
+                <span id="pe-best-ratio" class="acc-type-pill msa">5 / 5 модов</span>
+              </div>
+              <div id="pe-alt-chips" class="filter-chips"></div>
+            </div>
+
+            <div id="pe-compat-list" class="pe-compat-list"></div>
+
+            <div class="pe-deploy-box">
+              <label class="field">
+                <span>Установить в:</span>
+                <select id="pe-deploy-target">
+                  <option value="">+ Создать новую сборку</option>
+                </select>
+              </label>
+              <label class="field" id="pe-new-inst-name-wrap">
+                <span>Название новой сборки</span>
+                <input type="text" id="pe-new-inst-name" placeholder="Название сборки" />
+              </label>
+              <button class="btn btn-primary" id="btn-pe-deploy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:15px;height:15px"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg> Собрать и установить моды</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: CHOOSE DOWNLOAD SOURCE -->
+  <div id="modal-choose-source" class="modal-backdrop hidden">
+    <div class="modal glass-panel modal-sm">
+      <div class="modal-header">
+        <div>
+          <h2 id="cs-title">Откуда скачать?</h2>
+          <p class="muted" id="cs-sub">Мод доступен сразу на двух площадках</p>
+        </div>
+        <button class="modal-close" data-close="modal-choose-source">✕</button>
+      </div>
+      <div class="modal-body" id="cs-options"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: SCREENSHOT LIGHTBOX -->
+  <div id="modal-screenshot-view" class="modal-backdrop hidden">
+    <div class="modal glass-panel modal-lg">
+      <div class="modal-header">
+        <div>
+          <h2 id="ss-view-title">Скриншот</h2>
+          <p class="muted" id="ss-view-meta"></p>
+        </div>
+        <button class="modal-close" data-close="modal-screenshot-view">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="ss-lightbox-stage">
+          <img id="ss-view-img" src="" alt="Screenshot" />
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-glass" id="btn-ss-copy">Копировать в буфер</button>
+        <button class="btn btn-primary" id="btn-ss-set-banner">Сделать баннером сборки</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Stack -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <script src="splash.js"></script>
+  <script src="skin3d.js" defer></script>
+  <script src="i18n.js" defer></script>
+  <script src="app.js" defer></script>
+</body>
+</html>

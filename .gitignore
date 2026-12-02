@@ -1,0 +1,24 @@
+# Byte-compiled / Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.spec
+
+# User data, downloaded Minecraft files, accounts, saves, custom wallpapers
+data/
+*.mrpack
+*.zip
+*.log
+
+# Build artifacts
+build/
+dist/
+work/
+*.exe
+
+# IDE / OS
+.venv/
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
