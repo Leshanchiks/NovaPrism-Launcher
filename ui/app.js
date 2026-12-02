@@ -34,6 +34,11 @@ const state = {
   activeScreenshot: null,
   lastLaunchInstanceId: "",
   deferHeavyMedia: Boolean(document.getElementById("splash-intro")),
+  appVersion: "1.0.1",
+  updateInfo: null,
+  updateChecking: false,
+  updateDownloading: false,
+  updateProgressPct: 0,
 };
 
 const JVM_PRESETS = {
@@ -1615,6 +1620,7 @@ function applySettingsToUI(s) {
   if (langSel) langSel.value = s.language || "auto";
   const resolvedLang = (s.language === "ru" || s.language === "en") ? s.language : state.systemLanguage;
   window.applyI18n?.(resolvedLang);
+  renderTopUpdateButton();
 
   document.getElementById("set-snapshots").checked = !!s.show_snapshots;
   document.getElementById("set-ram-mb").value = s.default_ram_mb || 4096;
@@ -1771,7 +1777,10 @@ async function initApp() {
 
   // Load initial state from Python while splash runs on 60fps SVG layer only
   const boot = await api().get_initial_state();
+  state.appVersion = boot.app_version || "1.0.1";
   state.systemLanguage = boot.system_language || boot.effective_language || "ru";
+  renderTopUpdateButton();
+  bindUpdateUI();
   if (boot.settings?.animations_enabled === false) {
     window.__skipStartupSplash?.();
   }
@@ -1815,7 +1824,12 @@ async function initApp() {
         renderInstances();
         renderAccounts();
       }, 220);
+      setTimeout(() => {
+        checkAppUpdates(true);
+      }, 950);
     });
+  } else {
+    setTimeout(() => checkAppUpdates(true), 950);
   }
 
   // Instance search & filters
@@ -2709,3 +2723,212 @@ function initPresetBindings() {
     }
   };
 }
+
+// ---- GitHub App Auto-Updater ----
+
+function _isEn() {
+  const l = window.__novaLang || state.systemLanguage || "ru";
+  return String(l).toLowerCase() === "en";
+}
+
+function renderTopUpdateButton() {
+  const btn = document.getElementById("btn-top-update");
+  const lbl = document.getElementById("top-update-label");
+  if (!btn || !lbl) return;
+
+  btn.classList.remove("checking", "up-to-date", "available", "downloading");
+  const ver = `v${state.appVersion || "1.0.1"}`;
+  const en = _isEn();
+
+  if (state.updateDownloading) {
+    btn.classList.add("downloading");
+    lbl.textContent = en
+      ? `Updating ${Math.round(state.updateProgressPct)}%`
+      : `Обновление ${Math.round(state.updateProgressPct)}%`;
+    return;
+  }
+  if (state.updateChecking) {
+    btn.classList.add("checking");
+    lbl.textContent = en ? "Checking..." : "Проверка...";
+    return;
+  }
+  if (state.updateInfo && state.updateInfo.update_available) {
+    btn.classList.add("available");
+    const nextVer = `v${state.updateInfo.latest_version}`;
+    lbl.textContent = en ? `Update ${nextVer}` : `Обновить до ${nextVer}`;
+    btn.title = en
+      ? `New release ${nextVer} is available on GitHub`
+      : `Доступна новая версия ${nextVer} на GitHub`;
+    return;
+  }
+  if (state.updateInfo && state.updateInfo.ok) {
+    btn.classList.add("up-to-date");
+  }
+  lbl.textContent = ver;
+  btn.title = en ? "Check for GitHub updates" : "Проверить обновления на GitHub";
+}
+
+function renderUpdateModalContent() {
+  const en = _isEn();
+  const info = state.updateInfo;
+  const curVer = `v${state.appVersion || "1.0.1"}`;
+  document.getElementById("upd-cur-ver").textContent = curVer;
+
+  const newEl = document.getElementById("upd-new-ver");
+  const subEl = document.getElementById("upd-modal-sub");
+  const titleEl = document.getElementById("upd-modal-title");
+  const notesEl = document.getElementById("upd-notes-wrap");
+  const installBtn = document.getElementById("btn-upd-install");
+  const recheckBtn = document.getElementById("btn-upd-recheck");
+
+  if (!info) {
+    titleEl.textContent = en ? "NovaPrism Update" : "Обновление NovaPrism";
+    subEl.textContent = en ? "Checking GitHub Releases..." : "Проверяем релизы на GitHub...";
+    newEl.textContent = "...";
+    notesEl.textContent = en ? "Fetching release notes..." : "Загрузка информации о релизе...";
+    installBtn.classList.add("hidden");
+  } else if (!info.ok) {
+    titleEl.textContent = en ? "NovaPrism Update" : "Обновление NovaPrism";
+    subEl.textContent = en ? "Could not reach GitHub" : "Не удалось проверить обновления";
+    newEl.textContent = "—";
+    notesEl.textContent = info.error || (en ? "Network error." : "Ошибка сети.");
+    installBtn.classList.add("hidden");
+  } else if (info.update_available) {
+    const nextVer = `v${info.latest_version}`;
+    titleEl.textContent = en ? `Update Available (${nextVer})` : `Доступно обновление (${nextVer})`;
+    subEl.textContent = info.release_name || (en ? "A new version is ready on GitHub" : "На GitHub вышла новая версия");
+    newEl.textContent = nextVer;
+    notesEl.textContent = info.notes || (en ? "Bug fixes and improvements." : "Исправления и улучшения лаунчера.");
+    installBtn.classList.remove("hidden");
+  } else {
+    titleEl.textContent = en ? "NovaPrism is Up to Date" : "Установлена актуальная версия";
+    subEl.textContent = en ? "You are running the latest release from GitHub" : "У вас последняя доступная версия с GitHub";
+    newEl.textContent = `v${info.latest_version || state.appVersion}`;
+    notesEl.textContent = info.notes || (en ? "No pending updates found." : "Новых обновлений не найдено.");
+    installBtn.classList.add("hidden");
+  }
+
+  installBtn.disabled = state.updateDownloading;
+  recheckBtn.disabled = state.updateChecking || state.updateDownloading;
+}
+
+function openAppUpdateModal() {
+  renderUpdateModalContent();
+  openModal("modal-app-update");
+}
+
+async function checkAppUpdates(autoPrompt = false) {
+  if (!api() || state.updateChecking || state.updateDownloading) return;
+  state.updateChecking = true;
+  renderTopUpdateButton();
+  try {
+    const res = await api().check_app_update(!autoPrompt);
+    state.updateInfo = res;
+    if (res && res.update_available && autoPrompt) {
+      openAppUpdateModal();
+    } else if (!autoPrompt && res && res.ok && !res.update_available) {
+      renderUpdateModalContent();
+    }
+  } catch (e) {
+    state.updateInfo = { ok: false, error: String(e), update_available: false };
+  } finally {
+    state.updateChecking = false;
+    renderTopUpdateButton();
+    if (!document.getElementById("modal-app-update")?.classList.contains("hidden")) {
+      renderUpdateModalContent();
+    }
+  }
+}
+
+async function startAppUpdate() {
+  if (!api() || state.updateDownloading || !state.updateInfo?.update_available) return;
+  const en = _isEn();
+  state.updateDownloading = true;
+  state.updateProgressPct = 2;
+  renderTopUpdateButton();
+  renderUpdateModalContent();
+
+  const progWrap = document.getElementById("upd-progress-wrap");
+  progWrap?.classList.remove("hidden");
+  document.getElementById("upd-prog-stage").textContent = en ? "Downloading update..." : "Скачивание обновления...";
+  document.getElementById("upd-prog-pct").textContent = "2%";
+  document.getElementById("upd-prog-fill").style.width = "2%";
+  document.getElementById("upd-prog-detail").textContent = "";
+
+  try {
+    await api().install_app_update(state.updateInfo);
+  } catch (e) {
+    window.novaOnUpdateError(String(e));
+  }
+}
+
+function bindUpdateUI() {
+  document.getElementById("btn-top-update")?.addEventListener("click", async () => {
+    openAppUpdateModal();
+    if (!state.updateDownloading && !state.updateChecking) {
+      await checkAppUpdates(false);
+    }
+  });
+  document.getElementById("btn-upd-later")?.addEventListener("click", () => {
+    closeModal("modal-app-update");
+  });
+  document.getElementById("btn-upd-recheck")?.addEventListener("click", async () => {
+    await checkAppUpdates(false);
+  });
+  document.getElementById("btn-upd-open-release")?.addEventListener("click", () => {
+    const url = state.updateInfo?.html_url || "https://github.com/Leshanchiks/NovaPrism-Launcher/releases";
+    api()?.open_external_url(url);
+  });
+  document.getElementById("btn-upd-install")?.addEventListener("click", startAppUpdate);
+}
+
+window.novaOnUpdateProgress = (pct, stage, detail) => {
+  const en = _isEn();
+  const p = Math.max(0, Math.min(100, Number(pct || 0)));
+  state.updateProgressPct = p;
+  renderTopUpdateButton();
+
+  const wrap = document.getElementById("upd-progress-wrap");
+  if (wrap) wrap.classList.remove("hidden");
+  const stagesRu = {
+    connecting: "Подключение к GitHub Releases...",
+    downloading: "Скачивание обновления...",
+    applying: "Запуск обновления...",
+    restarting: "Перезапуск лаунчера...",
+    launched_setup: "Установщик запущен...",
+  };
+  const stagesEn = {
+    connecting: "Connecting to GitHub Releases...",
+    downloading: "Downloading update...",
+    applying: "Applying update...",
+    restarting: "Restarting launcher...",
+    launched_setup: "Setup launched...",
+  };
+  const label = (en ? stagesEn : stagesRu)[stage] || (en ? "Updating..." : "Обновление...");
+  const stEl = document.getElementById("upd-prog-stage");
+  const pctEl = document.getElementById("upd-prog-pct");
+  const fillEl = document.getElementById("upd-prog-fill");
+  const detEl = document.getElementById("upd-prog-detail");
+  if (stEl) stEl.textContent = label;
+  if (pctEl) pctEl.textContent = `${Math.round(p)}%`;
+  if (fillEl) fillEl.style.width = `${p}%`;
+  if (detEl && detail) detEl.textContent = detail;
+};
+
+window.novaOnUpdateStarted = (res) => {
+  const en = _isEn();
+  if (res && !res.will_exit) {
+    state.updateDownloading = false;
+    renderTopUpdateButton();
+    renderUpdateModalContent();
+    showToast(en ? "Setup downloaded and launched." : "Установщик скачан и запущен.", "success");
+  }
+};
+
+window.novaOnUpdateError = (msg) => {
+  const en = _isEn();
+  state.updateDownloading = false;
+  renderTopUpdateButton();
+  renderUpdateModalContent();
+  showToast((en ? "Update error: " : "Ошибка обновления: ") + msg, "error");
+};

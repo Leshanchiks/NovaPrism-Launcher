@@ -18,6 +18,7 @@ import webview
 from core.accounts import AccountManager, extract_code_from_redirect, get_ms_login_url
 from core.config import (
     APP_NAME,
+    APP_VERSION,
     BUNDLE_DIR,
     DATA_DIR,
     DEFAULT_SETTINGS,
@@ -34,6 +35,7 @@ from core.instances import InstanceManager
 from core.launcher import GameLauncher
 from core.mod_sources import ModRepository
 from core.presets import PresetManager
+from core import updater as app_updater
 from core import world_tools
 
 UI_DIR = BUNDLE_DIR / "ui"
@@ -313,6 +315,7 @@ class NovaAPI:
         except Exception:
             mc_versions = [{"id": "1.21.1", "type": "release"}, {"id": "1.20.1", "type": "release"}]
         return {
+            "app_version": APP_VERSION,
             "settings": settings,
             "system_language": detect_system_language(),
             "effective_language": get_effective_language(settings),
@@ -787,6 +790,38 @@ class NovaAPI:
 
     def delete_java_runtime(self, runtime_name: str) -> list[dict[str, Any]]:
         return self._launcher.delete_java_runtime(runtime_name)
+
+    # ---- App Auto-Updater ----
+
+    def check_app_update(self, force: bool = False) -> dict[str, Any]:
+        return app_updater.check_for_update(APP_VERSION, force=bool(force))
+
+    def install_app_update(self, release_info: dict[str, Any] | None = None) -> bool:
+        def _worker() -> None:
+            def _on_prog(pct: float, stage: str, detail: str) -> None:
+                self._eval(
+                    f"window.novaOnUpdateProgress({pct:.1f}, {json.dumps(stage)}, {json.dumps(detail)})"
+                )
+
+            try:
+                res = app_updater.download_and_apply_update(
+                    release_info=release_info,
+                    on_progress=_on_prog,
+                    on_exit_request=lambda: threading.Timer(0.25, self.exit_app).start(),
+                )
+                self._eval(f"window.novaOnUpdateStarted({json.dumps(res)})")
+            except Exception as exc:
+                self._eval(f"window.novaOnUpdateError({json.dumps(str(exc))})")
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return True
+
+    def open_external_url(self, url: str) -> bool:
+        target = str(url or "").strip()
+        if target.startswith(("https://", "http://")):
+            os.startfile(target)
+            return True
+        return False
 
     # ---- Smart Presets ----
 
