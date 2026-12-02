@@ -214,6 +214,7 @@ class GameLauncher:
         progress_cb: Callable[[str, int, int], None] | None = None,
         log_cb: Callable[[str], None] | None = None,
         exit_cb: Callable[[int, int], None] | None = None,
+        started_cb: Callable[[], None] | None = None,
         quick_play_world: str = "",
         quick_play_server: str = "",
     ) -> None:
@@ -312,6 +313,8 @@ class GameLauncher:
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         self.running_processes[instance_id] = proc
+        if started_cb:
+            started_cb()
         log_buf: deque[str] = deque(maxlen=600)
         self.last_logs[instance_id] = log_buf
 
@@ -337,12 +340,43 @@ class GameLauncher:
         if exit_cb:
             exit_cb(returncode, elapsed)
 
-    def stop_instance(self, instance_id: str) -> bool:
+    def stop_instance(self, instance_id: str, force: bool = False) -> bool:
         proc = self.running_processes.get(instance_id)
-        if proc and proc.poll() is None:
-            proc.terminate()
+        if not proc or proc.poll() is not None:
+            self.running_processes.pop(instance_id, None)
+            return False
+        if force:
+            try:
+                subprocess.run(
+                    ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    timeout=6,
+                )
+            except Exception:
+                pass
+            if proc.poll() is None:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        else:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+        return True
+
+    def wait_instance_exit(self, instance_id: str, timeout_s: float = 6.0) -> bool:
+        proc = self.running_processes.get(instance_id)
+        if not proc:
             return True
-        return False
+        try:
+            proc.wait(timeout=timeout_s)
+            return True
+        except Exception:
+            return proc.poll() is not None
 
     def get_running_instances(self) -> list[str]:
         active = []

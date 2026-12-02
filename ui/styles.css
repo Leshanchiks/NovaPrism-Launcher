@@ -316,6 +316,78 @@ input:focus, select:focus {
   transition: width 0.2s ease;
 }
 
+.task-pill.running-mode {
+  border-color: rgba(52, 211, 153, 0.42);
+  background: rgba(16, 185, 129, 0.11);
+  box-shadow: 0 0 18px rgba(16, 185, 129, 0.14);
+  max-width: 520px;
+  padding: 4px 7px 4px 12px;
+  gap: 9px;
+}
+.task-pill.running-mode .task-info {
+  cursor: pointer;
+}
+.task-pill.running-mode .task-info span {
+  font-weight: 600;
+  color: #ecfdf5;
+}
+.live-run-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #34d399;
+  box-shadow: 0 0 10px rgba(52, 211, 153, 0.85);
+  flex-shrink: 0;
+  animation: updatePulse 1.5s ease-in-out infinite;
+}
+.pill-game-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.pill-act-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.14s ease, background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+.pill-act-btn svg {
+  width: 11.5px;
+  height: 11.5px;
+  flex-shrink: 0;
+}
+.pill-act-btn:hover {
+  transform: translateY(-1px);
+}
+.pill-act-btn:active {
+  transform: scale(0.95);
+}
+.pill-act-btn.restart:hover {
+  background: rgba(56, 189, 248, 0.24);
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #e0f2fe;
+}
+.pill-act-btn.kill {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(248, 113, 113, 0.42);
+  color: #fecaca;
+}
+.pill-act-btn.kill:hover {
+  background: #ef4444;
+  border-color: #f87171;
+  color: #fff;
+}
+
 .titlebar-right {
   display: flex;
   align-items: center;

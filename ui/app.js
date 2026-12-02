@@ -34,11 +34,14 @@ const state = {
   activeScreenshot: null,
   lastLaunchInstanceId: "",
   deferHeavyMedia: Boolean(document.getElementById("splash-intro")),
-  appVersion: "1.0.1",
+  appVersion: "1.0.2",
   updateInfo: null,
   updateChecking: false,
   updateDownloading: false,
   updateProgressPct: 0,
+  activeTaskBusy: false,
+  gameSessionStartedAt: 0,
+  gameTimerHandle: null,
 };
 
 const JVM_PRESETS = {
@@ -193,18 +196,84 @@ function switchView(viewName) {
 
 // ---- Events pushed from Python ----
 
-window.novaOnProgress = function (status, progress, max) {
+function _formatElapsedMmSs(ms) {
+  const secs = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(secs / 3600);
+  const m = Math.floor((secs % 3600) / 60);
+  const s = secs % 60;
+  const pad = (v) => String(v).padStart(2, "0");
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+
+function renderGlobalTopPill() {
   const pill = document.getElementById("global-task-pill");
+  const txt = document.getElementById("global-task-text");
+  const spinner = document.getElementById("global-task-spinner");
+  const bar = document.getElementById("global-task-bar");
+  const dot = document.getElementById("global-run-dot");
+  const actions = document.getElementById("global-game-actions");
+  if (!pill || !txt) return;
+
+  if (state.activeTaskBusy) {
+    pill.classList.remove("hidden", "running-mode");
+    spinner?.classList.remove("hidden");
+    bar?.classList.remove("hidden");
+    dot?.classList.add("hidden");
+    actions?.classList.add("hidden");
+    return;
+  }
+
+  const runningId = state.runningInstances?.[0];
+  if (runningId) {
+    if (!state.gameSessionStartedAt) state.gameSessionStartedAt = Date.now();
+    if (!state.gameTimerHandle) {
+      state.gameTimerHandle = setInterval(() => {
+        if (state.runningInstances?.length && !state.activeTaskBusy) {
+          renderGlobalTopPill();
+        }
+      }, 1000);
+    }
+    const inst = state.instances.find((i) => i.id === runningId);
+    const name = inst ? inst.name : "Minecraft";
+    const en = _isEn();
+    const elapsed = _formatElapsedMmSs(Date.now() - state.gameSessionStartedAt);
+    txt.textContent = en ? `Running: ${name} · ${elapsed}` : `В игре: ${name} · ${elapsed}`;
+    pill.dataset.runningId = runningId;
+    pill.classList.remove("hidden");
+    pill.classList.add("running-mode");
+    spinner?.classList.add("hidden");
+    bar?.classList.add("hidden");
+    dot?.classList.remove("hidden");
+    actions?.classList.remove("hidden");
+    const rLbl = document.getElementById("lbl-pill-restart");
+    const kLbl = document.getElementById("lbl-pill-kill");
+    if (rLbl) rLbl.textContent = en ? "Restart" : "Рестарт";
+    if (kLbl) kLbl.textContent = en ? "Force Kill" : "Закрыть";
+    return;
+  }
+
+  state.gameSessionStartedAt = 0;
+  if (state.gameTimerHandle) {
+    clearInterval(state.gameTimerHandle);
+    state.gameTimerHandle = null;
+  }
+  pill.classList.add("hidden");
+  pill.classList.remove("running-mode");
+}
+
+window.novaOnProgress = function (status, progress, max) {
   const txt = document.getElementById("global-task-text");
   const fill = document.getElementById("global-task-bar-fill");
   if (!status && progress === 0 && max === 0) {
-    pill.classList.add("hidden");
+    state.activeTaskBusy = false;
+    renderGlobalTopPill();
     return;
   }
-  pill.classList.remove("hidden");
-  if (status) txt.textContent = status;
+  state.activeTaskBusy = true;
+  if (status && txt) txt.textContent = status;
   const pct = max > 0 ? Math.min(100, Math.round((progress / max) * 100)) : 25;
-  fill.style.width = `${pct}%`;
+  if (fill) fill.style.width = `${pct}%`;
+  renderGlobalTopPill();
 };
 
 const _logPending = [];
@@ -678,6 +747,10 @@ function updateRunningBadge() {
   const running = state.runningInstances.length > 0;
   badge.classList.toggle("hidden", !running);
   stopBtn.classList.toggle("hidden", !running);
+  if (!running) {
+    state.gameSessionStartedAt = 0;
+  }
+  renderGlobalTopPill();
 }
 
 window.playInstance = async (id, quickWorld = "", quickServer = "") => {
@@ -692,10 +765,20 @@ window.playInstance = async (id, quickWorld = "", quickServer = "") => {
   }
 };
 
-window.stopGame = async (id) => {
+window.stopGame = async (id, force = false) => {
   try {
-    await api().stop_instance(id);
-    showToast("Игра остановлена", "info");
+    await api().stop_instance(id, !!force);
+    showToast(force ? (_isEn() ? "Game force-closed" : "Игра экстренно закрыта") : (_isEn() ? "Game stopped" : "Игра остановлена"), "info");
+  } catch (e) {
+    showToast(String(e), "error");
+  }
+};
+
+window.restartGame = async (id) => {
+  if (!id) return;
+  try {
+    await api().restart_instance(id);
+    showToast(_isEn() ? "Restarting instance..." : "Перезапуск сборки...", "info");
   } catch (e) {
     showToast(String(e), "error");
   }
@@ -2863,6 +2946,23 @@ async function startAppUpdate() {
 }
 
 function bindUpdateUI() {
+  document.getElementById("global-task-info")?.addEventListener("click", () => {
+    const pill = document.getElementById("global-task-pill");
+    if (pill?.classList.contains("running-mode")) {
+      switchView("console");
+    }
+  });
+  document.getElementById("btn-pill-restart")?.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    const id = state.runningInstances?.[0] || document.getElementById("global-task-pill")?.dataset.runningId;
+    if (id) await window.restartGame(id);
+  });
+  document.getElementById("btn-pill-kill")?.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    const id = state.runningInstances?.[0] || document.getElementById("global-task-pill")?.dataset.runningId;
+    if (id) await window.stopGame(id, true);
+  });
+
   document.getElementById("btn-top-update")?.addEventListener("click", async () => {
     openAppUpdateModal();
     if (!state.updateDownloading && !state.updateChecking) {

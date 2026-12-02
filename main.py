@@ -181,6 +181,8 @@ class NovaAPI:
         self._tray_icon: Any = None
         self._tray_notified = False
         self._tray_keepalive: list[Any] = []
+        self._last_launch_opts: dict[str, tuple[str, str]] = {}
+        self._manual_stops: set[str] = set()
 
     def attach_window(self, window: webview.Window) -> None:
         self._window = window
@@ -883,6 +885,8 @@ class NovaAPI:
         quick_play_world: str = "",
         quick_play_server: str = "",
     ) -> bool:
+        self._manual_stops.discard(instance_id)
+        self._last_launch_opts[instance_id] = (quick_play_world, quick_play_server)
         try:
             inst = self._instance_mgr.get_instance(instance_id)
             detail = f"Играет в {inst['name']}"
@@ -890,6 +894,10 @@ class NovaAPI:
             self._discord.set_activity(detail, state, start_timestamp=int(time.time()))
         except Exception:
             pass
+
+        def on_started() -> None:
+            self._emit_progress("", 0, 0)
+            self._emit_instances_updated()
 
         def runner() -> None:
             try:
@@ -899,6 +907,7 @@ class NovaAPI:
                     progress_cb=self._emit_progress,
                     log_cb=self._emit_log,
                     exit_cb=lambda code, secs: self._on_game_exit(instance_id, code, secs),
+                    started_cb=on_started,
                     quick_play_world=quick_play_world,
                     quick_play_server=quick_play_server,
                 )
@@ -915,10 +924,12 @@ class NovaAPI:
         return True
 
     def _on_game_exit(self, instance_id: str, code: int, elapsed_secs: int) -> None:
+        was_manual = instance_id in self._manual_stops
+        self._manual_stops.discard(instance_id)
         self._emit_log(f"[NovaPrism] Процесс игры завершён (код {code}, сессия {elapsed_secs} сек).")
         if not self._launcher.get_running_instances():
             self._discord.set_activity("В меню лаунчера", "Выбирает сборку")
-        if code != 0:
+        if code != 0 and not was_manual:
             self._emit_toast(f"Игра завершилась с кодом {code}. Проверьте вкладку «Консоль».", "error")
             try:
                 mc_dir = self._instance_mgr.get_mc_dir(instance_id)
@@ -930,10 +941,29 @@ class NovaAPI:
                 pass
         self._emit_instances_updated()
 
-    def stop_instance(self, instance_id: str) -> bool:
-        ok = self._launcher.stop_instance(instance_id)
+    def stop_instance(self, instance_id: str, force: bool = False) -> bool:
+        self._manual_stops.add(instance_id)
+        ok = self._launcher.stop_instance(instance_id, force=bool(force))
         self._emit_instances_updated()
         return ok
+
+    def restart_instance(self, instance_id: str) -> bool:
+        def _worker() -> None:
+            try:
+                self._emit_progress("Перезапуск сборки...", 35, 100)
+                self._manual_stops.add(instance_id)
+                self._launcher.stop_instance(instance_id, force=True)
+                self._launcher.wait_instance_exit(instance_id, timeout_s=6.0)
+                self._emit_instances_updated()
+                time.sleep(0.35)
+                qw, qs = self._last_launch_opts.get(instance_id, ("", ""))
+                self.launch_instance(instance_id, qw, qs)
+            except Exception as exc:
+                self._emit_progress("", 0, 0)
+                self._emit_toast(str(exc), "error")
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return True
 
     # ---- System Tray (WinForms NotifyIcon + Styled WebView2 Popup Menu) ----
 

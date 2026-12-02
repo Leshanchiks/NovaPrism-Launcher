@@ -7,7 +7,7 @@
   </p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-1.0.1-38bdf8?style=for-the-badge" alt="Version 1.0.1" />
+    <img src="https://img.shields.io/badge/version-1.0.2-38bdf8?style=for-the-badge" alt="Version 1.0.2" />
     <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-6ee7b7?style=for-the-badge&logo=windows" alt="Windows x64" />
     <img src="https://img.shields.io/badge/UI-Edge%20WebView2-a78bfa?style=for-the-badge" alt="Edge WebView2" />
     <img src="https://img.shields.io/badge/i18n-RU%20%7C%20EN-38bdf8?style=for-the-badge" alt="Bilingual RU / EN" />
@@ -16,7 +16,7 @@
 
   <p>
     <a href="https://leshanchiks.github.io/NovaPrism-Launcher/"><strong>🌐 Showcase Page</strong></a> ·
-    <a href="https://github.com/Leshanchiks/NovaPrism-Launcher/releases/latest"><strong>⬇️ Download v1.0.1</strong></a> ·
+    <a href="https://github.com/Leshanchiks/NovaPrism-Launcher/releases/latest"><strong>⬇️ Download v1.0.2</strong></a> ·
     <a href="#-русский"><strong>🇷🇺 Русский</strong></a> ·
     <a href="#-english"><strong>🇬🇧 English</strong></a>
   </p>

@@ -50,12 +50,23 @@
         </div>
       </div>
 
-      <!-- Global Task / Launch Progress Pill -->
-      <div id="global-task-pill" class="task-pill hidden">
-        <div class="task-spinner"></div>
-        <div class="task-info">
+      <!-- Global Task / Running Game Interactive Pill -->
+      <div id="global-task-pill" class="task-pill no-drag hidden">
+        <div class="task-spinner" id="global-task-spinner"></div>
+        <span class="live-run-dot hidden" id="global-run-dot" aria-hidden="true"></span>
+        <div class="task-info" id="global-task-info">
           <span id="global-task-text">Подготовка...</span>
-          <div class="task-bar"><div id="global-task-bar-fill" class="task-bar-fill"></div></div>
+          <div class="task-bar" id="global-task-bar"><div id="global-task-bar-fill" class="task-bar-fill"></div></div>
+        </div>
+        <div class="pill-game-actions hidden" id="global-game-actions">
+          <button type="button" class="pill-act-btn restart" id="btn-pill-restart" title="Перезапустить сборку">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            <span id="lbl-pill-restart">Рестарт</span>
+          </button>
+          <button type="button" class="pill-act-btn kill" id="btn-pill-kill" title="Экстренно закрыть игру">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M18 6L6 18M6 6l12 12"/></svg>
+            <span id="lbl-pill-kill">Закрыть</span>
+          </button>
         </div>
       </div>
 

@@ -34,6 +34,10 @@
     "Позже": "Later",
     "Обновить и перезапустить": "Update & Restart",
     "Обновить сейчас": "Update Now",
+    "Перезапустить сборку": "Restart instance",
+    "Экстренно закрыть игру": "Force close game",
+    "Рестарт": "Restart",
+    "Закрыть": "Close",
     "Доступна новая версия": "A new version is available",
     "У вас установлена последняя версия": "You are running the latest version",
 
