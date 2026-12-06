@@ -14,7 +14,7 @@ import requests
 from .config import DATA_DIR, ensure_dirs, load_json, save_json
 from .instances import InstanceManager
 from .launcher import GameLauncher
-from .mod_sources import MODRINTH_API, ModRepository, _mr_headers
+from .mod_sources import MODRINTH_API, ModRepository, _mod_identity_keys, _mr_headers, _norm_key
 
 PRESETS_PATH = DATA_DIR / "presets.json"
 SUPPORTED_LOADERS = ("fabric", "neoforge", "forge", "quilt")
@@ -363,7 +363,9 @@ class PresetManager:
                     {
                         "source": m["source"],
                         "project_id": m["project_id"],
+                        "slug": m.get("slug", ""),
                         "title": m["title"],
+                        "author": m.get("author", ""),
                         "icon_url": m.get("icon_url", ""),
                         "compatible": hit is not None,
                         "version_id": hit["version_id"] if hit else "",
@@ -390,7 +392,9 @@ class PresetManager:
                 {
                     "source": m["source"],
                     "project_id": m["project_id"],
+                    "slug": m.get("slug", ""),
                     "title": m["title"],
+                    "author": m.get("author", ""),
                     "icon_url": m.get("icon_url", ""),
                     "compatible": (gv, ld) in per_mod_matrices[idx],
                     "version_id": per_mod_matrices[idx].get((gv, ld), {}).get("version_id", ""),
@@ -473,12 +477,58 @@ class PresetManager:
 
         compat_mods = [m for m in chosen["mods"] if m["compatible"]]
         skipped = [m["title"] for m in chosen["mods"] if not m["compatible"]]
+        already_installed: list[str] = []
         installed: list[str] = []
-        total = max(1, len(compat_mods))
 
-        if compat_mods:
+        mods_to_install = compat_mods
+        if target_instance_id and compat_mods:
+            try:
+                existing_mods = self.mod_repo.enrich_instance_mods(inst["id"])
+            except Exception:
+                existing_mods = self.instance_mgr.list_installed_mods(inst["id"])
+
+            existing_ids: set[str] = set()
+            existing_keys: set[str] = set()
+            for ex in existing_mods:
+                pid = str(ex.get("project_id") or "").strip()
+                if pid:
+                    existing_ids.add(pid)
+                existing_keys.update(
+                    _mod_identity_keys(
+                        ex.get("project_name", ""),
+                        ex.get("slug", ""),
+                        ex.get("author", ""),
+                    )
+                )
+                base_stem = re.sub(r"\.jar(?:\.disabled)?$", "", ex.get("base_filename") or ex.get("filename") or "", flags=re.IGNORECASE)
+                stem_no_ver = re.sub(r"[-+_][vV]?\d.*$", "", base_stem).strip("-_ ")
+                if stem_no_ver:
+                    nk = _norm_key(stem_no_ver)
+                    if len(nk) >= 3:
+                        existing_keys.add(f"n:{nk}")
+                        existing_keys.add(f"s:{nk}")
+
+            filtered: list[dict[str, Any]] = []
+            for mod_entry in compat_mods:
+                mpid = str(mod_entry.get("project_id") or "").strip()
+                mkeys = set(
+                    _mod_identity_keys(
+                        mod_entry.get("title", ""),
+                        mod_entry.get("slug", ""),
+                        mod_entry.get("author", ""),
+                    )
+                )
+                if (mpid and mpid in existing_ids) or (mkeys & existing_keys):
+                    already_installed.append(mod_entry["title"])
+                else:
+                    filtered.append(mod_entry)
+            mods_to_install = filtered
+
+        total = max(1, len(mods_to_install))
+
+        if mods_to_install:
             if progress_cb:
-                progress_cb(f"[0/{total}] Установка модов ({len(compat_mods)})...", 0, total)
+                progress_cb(f"[0/{total}] Установка модов ({len(mods_to_install)})...", 0, total)
 
             def _install_preset_mod(mod_entry: dict[str, Any]) -> tuple[str | None, str | None]:
                 if cancel_event is not None and cancel_event.is_set():
@@ -500,8 +550,8 @@ class PresetManager:
                     return None, mod_entry["title"]
 
             done_cnt = 0
-            with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(compat_mods))) as pool:
-                futures = [pool.submit(_install_preset_mod, m) for m in compat_mods]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(mods_to_install))) as pool:
+                futures = [pool.submit(_install_preset_mod, m) for m in mods_to_install]
                 for fut in concurrent.futures.as_completed(futures):
                     inst_name, failed_title = fut.result()
                     done_cnt += 1
@@ -522,5 +572,6 @@ class PresetManager:
         return {
             "instance": self.instance_mgr.get_instance(inst["id"]),
             "installed": installed,
+            "already_installed": already_installed,
             "skipped": skipped,
         }

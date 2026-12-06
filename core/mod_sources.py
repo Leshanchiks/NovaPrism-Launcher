@@ -1056,6 +1056,13 @@ class ModRepository:
         expected_sha1: str = "",
     ) -> str:
         exp = (expected_sha1 or "").strip().lower()
+        if exp and dest.is_file():
+            try:
+                existing_digest = sha1_file(dest).lower()
+                if existing_digest == exp:
+                    return existing_digest
+            except Exception:
+                pass
         with self._get_session().get(url, stream=True, headers={"User-Agent": USER_AGENT}, timeout=30) as resp:
             resp.raise_for_status()
             tmp = dest.with_suffix(dest.suffix + ".part")

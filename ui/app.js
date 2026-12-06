@@ -3741,8 +3741,19 @@ function initPresetBindings() {
         showToast(_isEn() ? "Preset installation cancelled" : "Установка пресета прервана", "info");
         return;
       }
-      const skipNote = res.skipped?.length ? ` (пропущено: ${res.skipped.join(", ")})` : "";
-      showToast(`Сборка «${res.instance.name}» готова! Установлено модов: ${res.installed.length}${skipNote}`, "success");
+      const alreadyCount = res.already_installed?.length || 0;
+      const alreadyNote = alreadyCount
+        ? (_isEn() ? `, already had: ${alreadyCount}` : `, уже было: ${alreadyCount}`)
+        : "";
+      const skipNote = res.skipped?.length
+        ? (_isEn() ? ` (skipped: ${res.skipped.join(", ")})` : ` (пропущено: ${res.skipped.join(", ")})`)
+        : "";
+      showToast(
+        _isEn()
+          ? `Instance "${res.instance.name}" ready! Installed: ${res.installed.length}${alreadyNote}${skipNote}`
+          : `Сборка «${res.instance.name}» готова! Установлено новых: ${res.installed.length}${alreadyNote}${skipNote}`,
+        "success"
+      );
     } catch (e) {
       showToast(String(e), "error");
     }
