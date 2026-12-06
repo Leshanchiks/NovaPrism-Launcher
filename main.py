@@ -43,6 +43,53 @@ UI_INDEX = UI_DIR / "index.html"
 UI_TRAY = UI_DIR / "tray.html"
 APP_ICO = UI_DIR / "assets" / "novaprism.ico"
 
+_SINGLE_MUTEX_NAME = "Local\\NovaPrismLauncher_Mutex_v1"
+_SINGLE_SHOW_EVENT_NAME = "Local\\NovaPrismLauncher_Show_v1"
+
+
+def _setup_k32() -> ctypes.WinDLL:
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateMutexW.argtypes = [wt.LPVOID, wt.BOOL, wt.LPCWSTR]
+    k32.CreateMutexW.restype = wt.HANDLE
+    k32.CreateEventW.argtypes = [wt.LPVOID, wt.BOOL, wt.BOOL, wt.LPCWSTR]
+    k32.CreateEventW.restype = wt.HANDLE
+    k32.OpenEventW.argtypes = [wt.DWORD, wt.BOOL, wt.LPCWSTR]
+    k32.OpenEventW.restype = wt.HANDLE
+    k32.SetEvent.argtypes = [wt.HANDLE]
+    k32.SetEvent.restype = wt.BOOL
+    k32.WaitForSingleObject.argtypes = [wt.HANDLE, wt.DWORD]
+    k32.WaitForSingleObject.restype = wt.DWORD
+    k32.CloseHandle.argtypes = [wt.HANDLE]
+    k32.CloseHandle.restype = wt.BOOL
+    return k32
+
+
+def _acquire_single_instance() -> tuple[Any, Any] | None:
+    """Acquire Windows kernel mutex; signal existing instance to surface and return None if already running."""
+    try:
+        k32 = _setup_k32()
+        for _ in range(8):
+            h_mutex = k32.CreateMutexW(None, False, _SINGLE_MUTEX_NAME)
+            err = ctypes.get_last_error()
+            if err != 183:  # ERROR_ALREADY_EXISTS
+                h_ev = k32.CreateEventW(None, False, False, _SINGLE_SHOW_EVENT_NAME)
+                return h_mutex, h_ev
+            if h_mutex:
+                k32.CloseHandle(h_mutex)
+            h_ev = k32.OpenEventW(0x0002, False, _SINGLE_SHOW_EVENT_NAME)  # EVENT_MODIFY_STATE
+            if h_ev:
+                try:
+                    ctypes.windll.user32.AllowSetForegroundWindow(-1)  # ASFW_ANY
+                except Exception:
+                    pass
+                k32.SetEvent(h_ev)
+                k32.CloseHandle(h_ev)
+                return None
+            time.sleep(0.12)
+        return None
+    except Exception:
+        return None, None
+
 
 def _set_app_user_model_id() -> None:
     """Ensure Windows Taskbar groups and displays our custom app icon."""
@@ -1363,10 +1410,21 @@ class NovaAPI:
                 native = getattr(self._window, "native", None)
                 self._window.show()
                 if native is not None:
+                    native.Visible = True
                     if native.WindowState == FormWindowState.Minimized:
                         native.WindowState = FormWindowState.Normal
                     native.Show()
+                    native.BringToFront()
+                    prev_top = bool(native.TopMost)
+                    native.TopMost = True
+                    native.TopMost = prev_top
                     native.Activate()
+                    try:
+                        hwnd = native.Handle.ToInt32()
+                        ctypes.windll.user32.ShowWindow(hwnd, 9 if native.WindowState == FormWindowState.Normal else 5)
+                        ctypes.windll.user32.SetForegroundWindow(hwnd)
+                    except Exception:
+                        pass
             except Exception:
                 pass
 
@@ -1447,8 +1505,28 @@ class NovaAPI:
 
 
 def main() -> None:
+    lock = _acquire_single_instance()
+    if lock is None:
+        return
+    h_mutex, h_show_ev = lock
+    stop_wake = threading.Event()
+
     _set_app_user_model_id()
     api = NovaAPI()
+
+    if h_show_ev:
+        k32 = _setup_k32()
+
+        def _watch_wake() -> None:
+            while not stop_wake.is_set():
+                try:
+                    res = k32.WaitForSingleObject(h_show_ev, 400)
+                    if res == 0 and not stop_wake.is_set():
+                        api.restore_from_tray("")
+                except Exception:
+                    time.sleep(0.25)
+
+        threading.Thread(target=_watch_wake, daemon=True).start()
     window = webview.create_window(
         title=APP_NAME,
         url=UI_INDEX.as_uri(),
@@ -1508,7 +1586,19 @@ def main() -> None:
     window.events.closing += on_closing
     window.events.closed += on_closed
     tray_window.events.closing += on_tray_closing
-    webview.start(gui="edgechromium", debug=False, icon=str(APP_ICO) if APP_ICO.exists() else None)
+    try:
+        webview.start(gui="edgechromium", debug=False, icon=str(APP_ICO) if APP_ICO.exists() else None)
+    finally:
+        stop_wake.set()
+        try:
+            k32_rel = _setup_k32()
+            if h_show_ev:
+                k32_rel.SetEvent(h_show_ev)
+                k32_rel.CloseHandle(h_show_ev)
+            if h_mutex:
+                k32_rel.CloseHandle(h_mutex)
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":
