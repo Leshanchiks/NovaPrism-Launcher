@@ -200,9 +200,12 @@ def _is_rule_dict(d: Any) -> bool:
     return isinstance(d, dict) and ("value" in d or "type" in d)
 
 _HEX_COLOR_RE = re.compile(r"^(?:#|0x)[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$")
-_RANGE_BETWEEN_RE = re.compile(r"Range:\s*([+-]?\d+(?:\.\d+)?)\s*~\s*([+-]?\d+(?:\.\d+)?)", re.IGNORECASE)
-_RANGE_CMP_RE = re.compile(r"Range:\s*(>=|<=|>|<)\s*([+-]?\d+(?:\.\d+)?)", re.IGNORECASE)
-_ALLOWED_VALUES_RE = re.compile(r"Allowed Values:\s*(.+)$", re.IGNORECASE)
+_RANGE_BETWEEN_RE = re.compile(r"(?:Range:\s*|in the range\s*\[)\s*([+-]?\d+(?:\.\d+)?)\s*(?:~|,)\s*([+-]?\d+(?:\.\d+)?)", re.IGNORECASE)
+_RANGE_CMP_RE = re.compile(r"(?:Range:\s*|greater than or equal to\s*|less than or equal to\s*|greater than\s*|less than\s*)(>=|<=|>|<)?\s*([+-]?\d+(?:\.\d+)?)", re.IGNORECASE)
+_ALLOWED_VALUES_RE = re.compile(
+    r"(?:Allowed|Valid|Possible|Accepted)\s+Values:\s*(?:\[([^\]]+)\]|(.+?))(?:\s+Default(?:\s+Value)?:|$)",
+    re.IGNORECASE,
+)
 _TOML_SECTION_RE = re.compile(r"^\s*\[([^\[\]]+)\]\s*(?:#.*)?$")
 _TOML_KV_RE = re.compile(r'^\s*(?:"([^"]+)"|\'([^\']+)\'|([A-Za-z0-9_.-]+))\s*=\s*(.+)$')
 _KV_LINE_RE = re.compile(r"^\s*(?:([BIDS]):)?([A-Za-z0-9_.\-\/\"' ]+?)\s*([=:])\s*(.*)$")
@@ -477,6 +480,12 @@ def _build_field(
         base.update({"type": "enum", "value": sval, "options": opts, "has_slider": False})
         return base
 
+    # Binary toggle words without explicit metadata still render as 1-click pill buttons
+    for pair in (("ENABLED", "DISABLED"), ("enabled", "disabled"), ("ON", "OFF"), ("on", "off"), ("YES", "NO"), ("yes", "no")):
+        if sval in pair:
+            base.update({"type": "enum", "value": sval, "options": list(pair), "has_slider": False})
+            return base
+
     if _HEX_COLOR_RE.match(sval):
         base.update({"type": "color", "value": sval, "has_slider": False})
         return base
@@ -503,24 +512,49 @@ def _parse_toml_comment_hints(comments: list[str]) -> tuple[str, float | None, f
                 rmax = float(m_btw.group(2))
             except ValueError:
                 pass
-            continue
-        m_cmp = _RANGE_CMP_RE.search(c)
-        if m_cmp:
-            try:
-                op, num = m_cmp.group(1), float(m_cmp.group(2))
-                if op in (">", ">="):
-                    rmin = num if op == ">=" else (num + (0.01 if "." in m_cmp.group(2) else 1))
-                else:
-                    rmax = num if op == "<=" else (num - (0.01 if "." in m_cmp.group(2) else 1))
-            except ValueError:
-                pass
-            continue
+            if c.lower().startswith(("range:", "valid values:")):
+                continue
+        else:
+            m_gte = re.search(r"greater than or equal to\s*([+-]?\d+(?:\.\d+)?)", c, re.IGNORECASE)
+            if m_gte:
+                try:
+                    rmin = float(m_gte.group(1))
+                except ValueError:
+                    pass
+                continue
+            m_cmp = re.search(r"Range:\s*(>=|<=|>|<)\s*([+-]?\d+(?:\.\d+)?)", c, re.IGNORECASE)
+            if m_cmp:
+                try:
+                    op, num = m_cmp.group(1), float(m_cmp.group(2))
+                    if op in (">", ">="):
+                        rmin = num if op == ">=" else (num + (0.01 if "." in m_cmp.group(2) else 1))
+                    else:
+                        rmax = num if op == "<=" else (num - (0.01 if "." in m_cmp.group(2) else 1))
+                except ValueError:
+                    pass
+                continue
+
         m_alw = _ALLOWED_VALUES_RE.search(c)
         if m_alw:
-            raw_opts = [x.strip().strip('"').strip("'") for x in m_alw.group(1).split(",")]
-            allowed = [x for x in raw_opts if x]
+            raw_str = (m_alw.group(1) or m_alw.group(2) or "").strip()
+            low_raw = raw_str.lower()
+            if not low_raw.startswith(("a ", "an ", "any ")):
+                raw_opts = [x.strip().strip('"').strip("'") for x in raw_str.split(",")]
+                opts = [x for x in raw_opts if x and len(x) <= 40]
+                if len(opts) >= 2:
+                    allowed = opts
+            if c.lower().startswith(("allowed values:", "valid values:", "possible values:", "accepted values:")):
+                continue
+
+        low_c = c.lower()
+        if low_c.startswith(("default:", "default value:", "name:")):
             continue
-        if c.lower().startswith("default:"):
+        if low_c.startswith("description:"):
+            body = c.split(":", 1)[1].strip()
+            if not body or body.endswith((".description", ".tooltip")) or (" " not in body and "." in body):
+                continue
+            c = body
+        if c.startswith("- ") or low_c.startswith(("a bracketed list", "a comma-separated list")):
             continue
         desc_lines.append(c)
 

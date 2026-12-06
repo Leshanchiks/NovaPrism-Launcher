@@ -1076,3 +1076,139 @@ class InstanceManager:
                             zf.write(child, arcname=f"overrides/{sub}/{child.relative_to(p).as_posix()}")
 
         return str(out_path)
+
+    # ---- Instance Snapshots (mods + config + options.txt) ----
+
+    def _snapshots_dir(self, instance_id: str) -> Path:
+        inst_dir = self._instance_path(instance_id)
+        sdir = inst_dir / "snapshots"
+        sdir.mkdir(parents=True, exist_ok=True)
+        return sdir
+
+    def list_instance_snapshots(self, instance_id: str) -> list[dict[str, Any]]:
+        sdir = self._snapshots_dir(instance_id)
+        items: list[dict[str, Any]] = []
+        for f in sorted(sdir.glob("*.zip"), key=lambda p: p.stat().st_mtime, reverse=True):
+            stat = f.stat()
+            manifest: dict[str, Any] = {}
+            try:
+                with zipfile.ZipFile(f, "r") as zf:
+                    if "manifest.json" in zf.namelist():
+                        manifest = json.loads(zf.read("manifest.json").decode("utf-8", errors="ignore"))
+            except Exception:
+                pass
+            items.append(
+                {
+                    "filename": f.name,
+                    "label": manifest.get("label") or f.stem,
+                    "mc_version": manifest.get("mc_version", ""),
+                    "loader": manifest.get("loader", ""),
+                    "mods_count": manifest.get("mods_count", 0),
+                    "created_at": int(manifest.get("created_at") or stat.st_mtime),
+                    "size_bytes": stat.st_size,
+                }
+            )
+        return items
+
+    def create_instance_snapshot(self, instance_id: str, label: str = "") -> dict[str, Any]:
+        inst = self.get_instance(instance_id)
+        inst_dir = Path(inst["path"])
+        mc_dir = self.get_mc_dir(instance_id)
+        sdir = self._snapshots_dir(instance_id)
+
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        clean_lbl = (label or "").strip() or f"{inst.get('loader', 'vanilla').upper()} {inst.get('mc_version', '')}".strip()
+        slug_lbl = re.sub(r"[^a-zA-Z0-9а-яА-ЯёЁ_-]+", "-", clean_lbl).strip("-")[:32] or "snapshot"
+        snap_name = f"{stamp}_{slug_lbl}.zip"
+        dest = sdir / snap_name
+
+        mods_count = len(self.list_installed_mods(instance_id))
+        manifest = {
+            "label": clean_lbl,
+            "created_at": int(time.time()),
+            "mc_version": inst.get("mc_version", ""),
+            "loader": inst.get("loader", "vanilla"),
+            "loader_version": inst.get("loader_version", ""),
+            "mods_count": mods_count,
+        }
+
+        with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=5) as zf:
+            zf.writestr("manifest.json", json.dumps(manifest, indent=2, ensure_ascii=False))
+            mods_meta = inst_dir / MODS_META_FILE
+            if mods_meta.is_file():
+                zf.write(mods_meta, arcname=MODS_META_FILE)
+            for rel in ("mods", "config", "defaultconfigs", "options.txt"):
+                target = mc_dir / rel
+                if target.is_file():
+                    zf.write(target, arcname=f"mc/{rel}")
+                elif target.is_dir():
+                    for child in target.rglob("*"):
+                        if child.is_file():
+                            zf.write(child, arcname=f"mc/{rel}/{child.relative_to(target).as_posix()}")
+
+        return {
+            "filename": snap_name,
+            "label": clean_lbl,
+            "mc_version": manifest["mc_version"],
+            "loader": manifest["loader"],
+            "mods_count": mods_count,
+            "created_at": manifest["created_at"],
+            "size_bytes": dest.stat().st_size,
+        }
+
+    def restore_instance_snapshot(self, instance_id: str, filename: str) -> dict[str, Any]:
+        inst_dir = self._instance_path(instance_id)
+        mc_dir = self.get_mc_dir(instance_id)
+        sdir = self._snapshots_dir(instance_id)
+        snap_path = (sdir / filename).resolve()
+        if sdir.resolve() not in snap_path.parents or not snap_path.is_file():
+            raise FileNotFoundError("Файл снапшота не найден.")
+
+        manifest: dict[str, Any] = {}
+        with zipfile.ZipFile(snap_path, "r") as zf:
+            names = zf.namelist()
+            if "manifest.json" in names:
+                try:
+                    manifest = json.loads(zf.read("manifest.json").decode("utf-8", errors="ignore"))
+                except Exception:
+                    pass
+
+            for folder in ("mods", "config", "defaultconfigs"):
+                d = mc_dir / folder
+                if d.exists():
+                    shutil.rmtree(d)
+                d.mkdir(parents=True, exist_ok=True)
+
+            mc_resolved = mc_dir.resolve()
+            for info in zf.infolist():
+                if info.is_dir():
+                    continue
+                if info.filename == MODS_META_FILE:
+                    with zf.open(info, "r") as src, open(inst_dir / MODS_META_FILE, "wb") as dst:
+                        shutil.copyfileobj(src, dst)
+                elif info.filename.startswith("mc/"):
+                    rel = info.filename[3:].lstrip("/")
+                    out_p = (mc_dir / rel).resolve()
+                    if mc_resolved not in out_p.parents:
+                        continue
+                    out_p.parent.mkdir(parents=True, exist_ok=True)
+                    with zf.open(info, "r") as src, open(out_p, "wb") as dst:
+                        shutil.copyfileobj(src, dst, length=131072)
+
+        if manifest.get("loader") or manifest.get("mc_version"):
+            self.update_instance(
+                instance_id,
+                {
+                    "mc_version": manifest.get("mc_version") or self.get_instance(instance_id).get("mc_version", ""),
+                    "loader": manifest.get("loader") or self.get_instance(instance_id).get("loader", "vanilla"),
+                    "loader_version": manifest.get("loader_version", ""),
+                },
+            )
+        return self.get_instance(instance_id)
+
+    def delete_instance_snapshot(self, instance_id: str, filename: str) -> list[dict[str, Any]]:
+        sdir = self._snapshots_dir(instance_id)
+        target = (sdir / filename).resolve()
+        if sdir.resolve() in target.parents and target.is_file():
+            target.unlink()
+        return self.list_instance_snapshots(instance_id)

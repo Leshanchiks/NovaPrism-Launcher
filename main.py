@@ -26,6 +26,7 @@ from core.config import (
     detect_system_language,
     ensure_dirs,
     get_effective_language,
+    get_system_ram_mb,
     load_settings,
     save_settings,
 )
@@ -374,6 +375,7 @@ class NovaAPI:
             mc_versions = [{"id": "1.21.1", "type": "release"}, {"id": "1.20.1", "type": "release"}]
         return {
             "app_version": APP_VERSION,
+            "system_ram_mb": get_system_ram_mb(),
             "settings": settings,
             "system_language": detect_system_language(),
             "effective_language": get_effective_language(settings),
@@ -851,6 +853,80 @@ class NovaAPI:
         finally:
             self._emit_progress("", 0, 0)
 
+    def plan_loader_migration(
+        self,
+        instance_id: str,
+        target_loader: str,
+        target_mc_version: str = "",
+    ) -> dict[str, Any]:
+        self._emit_progress(f"Поиск модов под {target_loader}...", 15, 100)
+        try:
+            return self._mod_repo.plan_loader_migration(
+                instance_id=instance_id,
+                target_loader=target_loader,
+                target_mc_version=target_mc_version,
+                progress_cb=lambda msg, cur, tot: self._emit_progress(
+                    msg, max(10, int((cur / max(1, tot)) * 95)), 100
+                ),
+            )
+        finally:
+            self._emit_progress("", 0, 0)
+
+    def apply_loader_migration(
+        self,
+        instance_id: str,
+        target_loader: str,
+        target_mc_version: str = "",
+        selected_items: list[dict[str, Any]] | None = None,
+        all_items: list[dict[str, Any]] | None = None,
+        disable_unmatched: bool = True,
+    ) -> dict[str, Any]:
+        cancel_ev = threading.Event()
+        self._active_task_cancel = cancel_ev
+        self._emit_progress(f"Перенос на {target_loader}...", 15, 100, cancellable=True)
+        try:
+            inst = self._instance_mgr.get_instance(instance_id)
+            mc = (target_mc_version or inst.get("mc_version") or "").strip()
+            tloader = (target_loader or "forge").lower()
+            loader_ver = ""
+            if tloader != "vanilla":
+                try:
+                    vers = self._launcher.get_loader_versions(tloader, mc)
+                    if vers:
+                        loader_ver = vers[0]
+                except Exception:
+                    pass
+            updated_inst = self._instance_mgr.update_instance(
+                instance_id,
+                {
+                    "loader": tloader,
+                    "mc_version": mc,
+                    "loader_version": loader_ver,
+                },
+            )
+            res = self._mod_repo.apply_loader_migration(
+                instance_id=instance_id,
+                target_loader=tloader,
+                target_mc_version=mc,
+                selected_items=selected_items,
+                all_items=all_items,
+                disable_unmatched=disable_unmatched,
+                progress_cb=lambda msg, cur, tot: self._emit_progress(
+                    msg, max(15, int((cur / max(1, tot)) * 95)), 100, cancellable=True
+                ),
+                cancel_event=cancel_ev,
+            )
+            res["instance"] = updated_inst
+            self._emit_instances_updated()
+            return res
+        except (InterruptedError, LaunchCancelledError):
+            self._emit_instances_updated()
+            return {"cancelled": True}
+        finally:
+            if self._active_task_cancel is cancel_ev:
+                self._active_task_cancel = None
+            self._emit_progress("", 0, 0, cancellable=False)
+
     def find_mod_configs(
         self,
         instance_id: str,
@@ -995,11 +1071,47 @@ class NovaAPI:
             item["project_url"] = url
         return items
 
+    def list_instance_snapshots(self, instance_id: str) -> list[dict[str, Any]]:
+        return self._instance_mgr.list_instance_snapshots(instance_id)
+
+    def create_instance_snapshot(self, instance_id: str, label: str = "") -> dict[str, Any]:
+        return self._instance_mgr.create_instance_snapshot(instance_id, label)
+
+    def restore_instance_snapshot(self, instance_id: str, filename: str) -> dict[str, Any]:
+        inst = self._instance_mgr.restore_instance_snapshot(instance_id, filename)
+        self._emit_instances_updated()
+        return inst
+
+    def delete_instance_snapshot(self, instance_id: str, filename: str) -> list[dict[str, Any]]:
+        return self._instance_mgr.delete_instance_snapshot(instance_id, filename)
+
+    def check_instance_mod_health(self, instance_id: str) -> dict[str, Any]:
+        return self._mod_repo.check_instance_mod_health(instance_id)
+
+    def install_missing_dependencies(self, instance_id: str, dep_ids: list[str]) -> dict[str, Any]:
+        self._emit_progress("Установка зависимостей...", 25, 100)
+        try:
+            res = self._mod_repo.install_missing_dependencies(
+                instance_id,
+                dep_ids,
+                progress_cb=lambda msg: self._emit_progress(msg, 65, 100),
+            )
+            self._emit_instances_updated()
+            return res
+        finally:
+            self._emit_progress("", 0, 0)
+
     def toggle_pack(self, instance_id: str, kind: str, filename: str) -> list[dict[str, Any]]:
-        return world_tools.toggle_pack(self._instance_mgr.get_mc_dir(instance_id), kind, filename)
+        world_tools.toggle_pack(self._instance_mgr.get_mc_dir(instance_id), kind, filename)
+        return self.list_packs(instance_id, kind)
+
+    def move_resourcepack_priority(self, instance_id: str, filename: str, direction: int) -> list[dict[str, Any]]:
+        world_tools.move_resourcepack_priority(self._instance_mgr.get_mc_dir(instance_id), filename, direction)
+        return self.list_packs(instance_id, "resourcepack")
 
     def delete_pack(self, instance_id: str, kind: str, filename: str) -> list[dict[str, Any]]:
-        return world_tools.delete_pack(self._instance_mgr.get_mc_dir(instance_id), kind, filename)
+        world_tools.delete_pack(self._instance_mgr.get_mc_dir(instance_id), kind, filename)
+        return self.list_packs(instance_id, kind)
 
     def pick_and_export_mrpack(self, instance_id: str) -> str:
         if not self._window:

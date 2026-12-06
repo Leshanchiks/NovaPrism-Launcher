@@ -359,12 +359,53 @@ def _extract_pack_icon(entry: Path) -> str:
     return ""
 
 
+def _read_options_resourcepacks(mc_dir: Path) -> list[str]:
+    opt = mc_dir / "options.txt"
+    if not opt.is_file():
+        return []
+    try:
+        for line in opt.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if line.startswith("resourcePacks:"):
+                raw = line.split(":", 1)[1].strip()
+                arr = json.loads(raw)
+                if isinstance(arr, list):
+                    return [str(x) for x in arr]
+    except Exception:
+        pass
+    return []
+
+
+def _write_options_resourcepacks(mc_dir: Path, packs_arr: list[str]) -> None:
+    opt = mc_dir / "options.txt"
+    serialized = "resourcePacks:" + json.dumps(packs_arr, separators=(",", ":"), ensure_ascii=False)
+    lines: list[str] = []
+    if opt.is_file():
+        lines = opt.read_text(encoding="utf-8", errors="ignore").splitlines()
+    replaced = False
+    for idx, ln in enumerate(lines):
+        if ln.startswith("resourcePacks:"):
+            lines[idx] = serialized
+            replaced = True
+            break
+    if not replaced:
+        lines.append(serialized)
+    opt.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def list_packs(mc_dir: Path, kind: str) -> list[dict[str, Any]]:
-    """List resourcepacks or shaderpacks with enable/disable status and pack.png icons."""
+    """List resourcepacks or shaderpacks with enable/disable status, icon, and priority order."""
     folder = "resourcepacks" if kind == "resourcepack" else "shaderpacks"
     pack_dir = mc_dir / folder
     pack_dir.mkdir(parents=True, exist_ok=True)
     items: list[dict[str, Any]] = []
+
+    active_order: dict[str, int] = {}
+    if kind == "resourcepack":
+        # In Minecraft options.txt, later items in resourcePacks:[...] have higher priority
+        raw_rp = [p for p in _read_options_resourcepacks(mc_dir) if p.startswith("file/")]
+        for rank, entry in enumerate(reversed(raw_rp)):
+            active_order[entry[5:]] = rank
+
     for entry in sorted(pack_dir.iterdir(), key=lambda p: p.name.lower()):
         name = entry.name
         if name.startswith("."):
@@ -379,9 +420,52 @@ def list_packs(mc_dir: Path, kind: str) -> list[dict[str, Any]]:
                 "is_dir": entry.is_dir(),
                 "icon_url": _extract_pack_icon(entry) if kind == "resourcepack" else "",
                 "size_bytes": entry.stat().st_size if entry.is_file() else 0,
+                "priority": active_order.get(clean_name, 9999) if enabled else 99999,
             }
         )
+
+    if kind == "resourcepack":
+        items.sort(key=lambda x: (0 if x["enabled"] else 1, x["priority"], x["name"].lower()))
     return items
+
+
+def _sync_resourcepack_options_toggle(mc_dir: Path, base_filename: str, enabled: bool) -> None:
+    opt = mc_dir / "options.txt"
+    if not opt.is_file():
+        return
+    arr = _read_options_resourcepacks(mc_dir)
+    if not arr:
+        arr = ["vanilla"]
+    token = f"file/{base_filename}"
+    if enabled:
+        if token not in arr:
+            arr.append(token)
+    else:
+        arr = [x for x in arr if x != token]
+    _write_options_resourcepacks(mc_dir, arr)
+
+
+def move_resourcepack_priority(mc_dir: Path, filename: str, direction: int) -> list[dict[str, Any]]:
+    """Move an enabled resourcepack up (-1, higher priority) or down (+1, lower priority) in options.txt."""
+    base = filename[: -len(".disabled")] if filename.endswith(".disabled") else filename
+    items = list_packs(mc_dir, "resourcepack")
+    enabled_bases = [it["filename"] for it in items if it["enabled"]]
+    if base not in enabled_bases:
+        return items
+
+    idx = enabled_bases.index(base)
+    new_idx = max(0, min(len(enabled_bases) - 1, idx + (-1 if direction < 0 else 1)))
+    if new_idx != idx:
+        enabled_bases[idx], enabled_bases[new_idx] = enabled_bases[new_idx], enabled_bases[idx]
+
+    existing = _read_options_resourcepacks(mc_dir)
+    builtins = [x for x in existing if not x.startswith("file/")] or ["vanilla"]
+    if "vanilla" not in builtins:
+        builtins.insert(0, "vanilla")
+    # Highest UI rank goes LAST in Minecraft options.txt resourcePacks array
+    new_arr = builtins + [f"file/{b}" for b in reversed(enabled_bases)]
+    _write_options_resourcepacks(mc_dir, new_arr)
+    return list_packs(mc_dir, "resourcepack")
 
 
 def toggle_pack(mc_dir: Path, kind: str, filename: str) -> list[dict[str, Any]]:
@@ -390,19 +474,26 @@ def toggle_pack(mc_dir: Path, kind: str, filename: str) -> list[dict[str, Any]]:
     src = pack_dir / filename
     if not src.exists():
         raise ValueError("Файл пака не найден.")
-    dst = pack_dir / (filename[: -len(".disabled")] if filename.endswith(".disabled") else f"{filename}.disabled")
+    will_enable = filename.endswith(".disabled")
+    base = filename[: -len(".disabled")] if will_enable else filename
+    dst = pack_dir / (base if will_enable else f"{filename}.disabled")
     if dst.exists():
         dst.unlink()
     src.rename(dst)
+    if kind == "resourcepack":
+        _sync_resourcepack_options_toggle(mc_dir, base, will_enable)
     return list_packs(mc_dir, kind)
 
 
 def delete_pack(mc_dir: Path, kind: str, filename: str) -> list[dict[str, Any]]:
     import shutil
     folder = "resourcepacks" if kind == "resourcepack" else "shaderpacks"
+    base = filename[: -len(".disabled")] if filename.endswith(".disabled") else filename
     target = mc_dir / folder / filename
     if target.is_dir():
         shutil.rmtree(target)
     elif target.is_file():
         target.unlink()
+    if kind == "resourcepack":
+        _sync_resourcepack_options_toggle(mc_dir, base, False)
     return list_packs(mc_dir, kind)

@@ -1337,3 +1337,618 @@ class ModRepository:
                 self.instance_mgr._save_mods_db(inst_dir, db)
             self._enriched_done.add(instance_id)
             return self.instance_mgr.list_installed_mods(instance_id)
+
+    def _jar_supports_loader(self, jar_path: Path, target_loader: str) -> bool:
+        """Check whether an existing mod archive already contains manifests for target_loader."""
+        if not jar_path.is_file():
+            return False
+        tl = target_loader.lower()
+        try:
+            with zipfile.ZipFile(jar_path, "r") as zf:
+                names = set(zf.namelist())
+                if tl == "fabric":
+                    return "fabric.mod.json" in names
+                if tl == "quilt":
+                    return "quilt.mod.json" in names or "fabric.mod.json" in names
+                if tl == "forge":
+                    return "META-INF/mods.toml" in names or "mcmod.info" in names
+                if tl == "neoforge":
+                    return "META-INF/neoforge.mods.toml" in names or "META-INF/mods.toml" in names
+        except Exception:
+            pass
+        return False
+
+    def _find_best_cross_source_version(
+        self,
+        clean_name: str,
+        orig_keys: set[str],
+        mc: str,
+        tloader: str,
+        preferred_order: tuple[str, ...] = ("modrinth", "curseforge"),
+    ) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        if not clean_name:
+            return None
+        for src in preferred_order:
+            try:
+                if src == "modrinth":
+                    res = self._search_modrinth(
+                        query=clean_name,
+                        project_type="mod",
+                        mc_version=mc,
+                        loader=tloader,
+                        category="",
+                        sort="relevance",
+                        offset=0,
+                        limit=6,
+                    )
+                else:
+                    res = self._search_curseforge(
+                        query=clean_name,
+                        project_type="mod",
+                        mc_version=mc,
+                        loader=tloader,
+                        category="",
+                        sort="relevance",
+                        offset=0,
+                        limit=6,
+                    )
+                for hit in res.get("hits", []):
+                    hit_keys = set(_mod_identity_keys(hit.get("title", ""), hit.get("slug", ""), hit.get("author", "")))
+                    if orig_keys & hit_keys:
+                        det = self.get_project_details(src, str(hit["id"]), mc_version=mc, loader=tloader)
+                        if det.get("versions"):
+                            return det, det["versions"][0]
+            except Exception:
+                continue
+        return None
+
+    def plan_loader_migration(
+        self,
+        instance_id: str,
+        target_loader: str,
+        target_mc_version: str = "",
+        progress_cb: Callable[[str, int, int], None] | None = None,
+    ) -> dict[str, Any]:
+        """Inspect installed mods and find compatible versions/ports for target_loader & MC version."""
+        inst = self.instance_mgr.get_instance(instance_id)
+        from_loader = (inst.get("loader") or "vanilla").lower()
+        from_mc = inst.get("mc_version") or ""
+        tloader = (target_loader or "forge").lower()
+        mc = (target_mc_version or from_mc).strip()
+
+        # Enrich untracked local JARs once so Modrinth IDs are known if possible
+        try:
+            self.enrich_instance_mods(instance_id, force=False)
+        except Exception:
+            pass
+
+        mods = self.instance_mgr.list_installed_mods(instance_id)
+        mc_dir = self.instance_mgr.get_mc_dir(instance_id)
+        mods_dir = mc_dir / "mods"
+        total = len(mods)
+
+        # Smart cross-loader port replacements for common loader-exclusive mods
+        port_aliases: dict[tuple[str, str], list[tuple[str, str]]] = {
+            ("sodium", "forge"): [("modrinth", "sk9rgfiA")],       # Embeddium
+            ("sodium", "neoforge"): [("modrinth", "sk9rgfiA")],
+            ("iris", "forge"): [("curseforge", "581495")],         # Oculus
+            ("iris", "neoforge"): [("curseforge", "581495")],
+            ("fabricapi", "forge"): [("modrinth", "Aqlf1Shp")],    # Forgified Fabric API
+            ("fabricapi", "neoforge"): [("modrinth", "Aqlf1Shp")],
+            ("embeddium", "fabric"): [("modrinth", "AANobbMI")],   # Sodium
+            ("oculus", "fabric"): [("modrinth", "YL57xq9U")],      # Iris Shaders
+        }
+
+        done_count = 0
+        count_lock = threading.Lock()
+
+        def inspect_one(m: dict[str, Any]) -> dict[str, Any]:
+            nonlocal done_count
+            fn = m["filename"]
+            src = m.get("source", "local")
+            pid = str(m.get("project_id") or "")
+            pname = m.get("project_name") or m["base_filename"].replace(".jar", "")
+            slug = m.get("slug") or ""
+
+            clean_title = re.sub(r"\s*[\(\[].*?[\)\]]\s*", " ", pname)
+            clean_title = _LOADER_TAG_RE.sub(" ", clean_title)
+            clean_title = re.sub(r"[-_+](?:v?\d[\d.+a-z-]*|mc[\d.]+).*$", "", clean_title, flags=re.IGNORECASE).strip(" -_")
+            orig_keys = set(_mod_identity_keys(pname, slug, m.get("author", "")))
+            if not orig_keys and clean_title:
+                orig_keys.update(_mod_identity_keys(clean_title, slug, ""))
+
+            base_row: dict[str, Any] = {
+                "filename": fn,
+                "base_filename": m["base_filename"],
+                "enabled": bool(m.get("enabled", True)),
+                "project_name": pname,
+                "icon_url": m.get("icon_url") or "",
+                "current_source": src,
+                "current_version": m.get("version_number") or m["base_filename"],
+                "status": "missing",
+                "selected": False,
+                "note": "",
+            }
+
+            try:
+                jar_path = mods_dir / fn
+                if tloader != "vanilla" and mc == from_mc and self._jar_supports_loader(jar_path, tloader):
+                    base_row["status"] = "compatible"
+                    base_row["note"] = f"Файл уже поддерживает {tloader}"
+                    return base_row
+
+                if tloader == "vanilla":
+                    return base_row
+
+                # 1. Check same project on its current source
+                chosen_det = None
+                chosen_ver = None
+                if src in ("modrinth", "curseforge") and pid:
+                    try:
+                        det = self.get_project_details(src, pid, mc_version=mc, loader=tloader)
+                        if det.get("versions"):
+                            chosen_det = det
+                            chosen_ver = det["versions"][0]
+                    except Exception:
+                        pass
+
+                # 2. Check alternate platform & search by name/slug
+                if chosen_ver is None:
+                    alt_order = ("curseforge", "modrinth") if src == "modrinth" else ("modrinth", "curseforge")
+                    found = self._find_best_cross_source_version(clean_title or slug, orig_keys, mc, tloader, preferred_order=alt_order)
+                    if found:
+                        chosen_det, chosen_ver = found
+
+                # 3. Check known cross-loader port replacements (Sodium <-> Embeddium, etc.)
+                if chosen_ver is None:
+                    norm_tok = re.sub(r"[^a-z0-9]", "", (slug or clean_title).lower())
+                    for p_src, p_id in port_aliases.get((norm_tok, tloader), []):
+                        try:
+                            det = self.get_project_details(p_src, p_id, mc_version=mc, loader=tloader)
+                            if det.get("versions"):
+                                chosen_det = det
+                                chosen_ver = det["versions"][0]
+                                base_row["note"] = f"Аналог для {tloader}: {det.get('title', '')}"
+                                break
+                        except Exception:
+                            continue
+
+                if chosen_det and chosen_ver:
+                    base_row.update(
+                        {
+                            "status": "ready",
+                            "selected": True,
+                            "target_source": chosen_det["source"],
+                            "target_project_id": str(chosen_det["id"]),
+                            "target_project_name": chosen_det.get("title") or pname,
+                            "target_slug": chosen_det.get("slug") or slug,
+                            "target_url": chosen_det.get("url") or "",
+                            "target_icon_url": chosen_det.get("icon_url") or base_row["icon_url"],
+                            "target_author": chosen_det.get("author") or m.get("author", ""),
+                            "target_version_id": str(chosen_ver["id"]),
+                            "target_version_number": chosen_ver.get("version_number") or chosen_ver.get("name") or "",
+                            "target_filename": chosen_ver["filename"],
+                            "target_download_url": chosen_ver["url"],
+                            "target_sha1": chosen_ver.get("sha1") or "",
+                            "target_dependencies": chosen_ver.get("dependencies") or [],
+                        }
+                    )
+            finally:
+                with count_lock:
+                    done_count += 1
+                    if progress_cb:
+                        progress_cb(f"Поиск под {tloader}: {pname}", done_count, max(1, total))
+
+            return base_row
+
+        items: list[dict[str, Any]] = []
+        if mods:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+                items = list(pool.map(inspect_one, mods))
+
+        ready_cnt = sum(1 for x in items if x["status"] == "ready")
+        comp_cnt = sum(1 for x in items if x["status"] == "compatible")
+        miss_cnt = sum(1 for x in items if x["status"] == "missing")
+        return {
+            "instance_id": instance_id,
+            "from_loader": from_loader,
+            "target_loader": tloader,
+            "from_mc": from_mc,
+            "target_mc": mc,
+            "items": items,
+            "summary": {"ready": ready_cnt, "compatible": comp_cnt, "missing": miss_cnt, "total": total},
+        }
+
+    def apply_loader_migration(
+        self,
+        instance_id: str,
+        target_loader: str,
+        target_mc_version: str = "",
+        selected_items: list[dict[str, Any]] | None = None,
+        disable_unmatched: bool = True,
+        all_items: list[dict[str, Any]] | None = None,
+        progress_cb: Callable[[str, int, int], None] | None = None,
+        cancel_event: Any = None,
+    ) -> dict[str, Any]:
+        """Apply mod replacements/disables for target_loader inside instance."""
+        mc_dir = self.instance_mgr.get_mc_dir(instance_id)
+        mods_dir = mc_dir / "mods"
+        mods_dir.mkdir(parents=True, exist_ok=True)
+        inst_dir = self.instance_mgr.get_instance_dir(instance_id)
+        tloader = (target_loader or "forge").lower()
+        cur_inst = self.instance_mgr.get_instance(instance_id)
+        eff_mc = (target_mc_version or cur_inst.get("mc_version") or "").strip()
+        if (cur_inst.get("loader") or "").lower() != tloader or (eff_mc and cur_inst.get("mc_version") != eff_mc):
+            self.instance_mgr.update_instance(instance_id, {"loader": tloader, "mc_version": eff_mc})
+
+        chosen = [it for it in (selected_items or []) if it.get("target_download_url") and it.get("target_filename")]
+        total_steps = max(1, len(chosen))
+        migrated_count = 0
+        disabled_count = 0
+        deps_to_install: list[tuple[str, str]] = []  # (source, project_id)
+
+        for idx, it in enumerate(chosen, start=1):
+            if cancel_event is not None and cancel_event.is_set():
+                raise InterruptedError("Перенос прерван.")
+            if progress_cb:
+                progress_cb(f"Скачивание {it.get('target_project_name', it.get('project_name', ''))}...", idx, total_steps)
+
+            old_filename = it.get("filename", "")
+            old_base = it.get("base_filename") or old_filename
+            was_enabled = bool(it.get("enabled", True))
+            new_base = it["target_filename"]
+            dest_name = new_base if was_enabled else f"{new_base}.disabled"
+            dest = mods_dir / dest_name
+
+            self._download_file(it["target_download_url"], dest, cancel_event=cancel_event)
+            actual_sha1 = sha1_file(dest)
+
+            if old_filename and old_filename != dest_name:
+                old_path = mods_dir / old_filename
+                if old_path.exists():
+                    old_path.unlink()
+
+            db = self.instance_mgr._load_mods_db(inst_dir)
+            db["mods"].pop(old_filename, None)
+            db["mods"].pop(old_base, None)
+            db["mods"][new_base] = {
+                "source": it.get("target_source", "modrinth"),
+                "project_id": str(it.get("target_project_id", "")),
+                "slug": it.get("target_slug", ""),
+                "project_url": it.get("target_url", ""),
+                "project_name": it.get("target_project_name") or it.get("project_name", new_base),
+                "version_id": str(it.get("target_version_id", "")),
+                "version_number": it.get("target_version_number", ""),
+                "icon_url": it.get("target_icon_url") or it.get("icon_url", ""),
+                "author": it.get("target_author", ""),
+                "sha1": it.get("target_sha1") or actual_sha1,
+                "update_available": None,
+            }
+            self.instance_mgr._save_mods_db(inst_dir, db)
+            migrated_count += 1
+
+            for dep_id in it.get("target_dependencies") or []:
+                deps_to_install.append((it.get("target_source", "modrinth"), str(dep_id)))
+
+        # Disable missing/unselected old incompatible mods so Minecraft does not crash on boot
+        selected_old = {it.get("filename") for it in chosen}
+        if disable_unmatched and all_items:
+            for it in all_items:
+                fn = it.get("filename", "")
+                if not fn or fn in selected_old or it.get("status") == "compatible":
+                    continue
+                if fn.endswith(".jar"):
+                    src_p = mods_dir / fn
+                    dst_p = mods_dir / f"{fn}.disabled"
+                    if src_p.is_file():
+                        if dst_p.exists():
+                            dst_p.unlink()
+                        src_p.rename(dst_p)
+                        disabled_count += 1
+
+        # Install missing required dependencies on new loader
+        deps_installed: list[str] = []
+        if deps_to_install and tloader != "vanilla":
+            cur_installed = self.instance_mgr.list_installed_mods(instance_id)
+            already_ids = {str(m.get("project_id")) for m in cur_installed if m.get("project_id")}
+            already_keys: set[str] = set()
+            for m in cur_installed:
+                already_keys.update(_mod_identity_keys(m.get("project_name", ""), m.get("slug", ""), m.get("author", "")))
+            visited_deps: set[tuple[str, str]] = set()
+            for d_src, d_pid in deps_to_install:
+                if (d_src, d_pid) in visited_deps or d_pid in already_ids:
+                    continue
+                visited_deps.add((d_src, d_pid))
+                try:
+                    inst_now = self.instance_mgr.get_instance(instance_id)
+                    dep_det = self.get_project_details(d_src, d_pid, mc_version=target_mc_version or inst_now["mc_version"], loader=tloader)
+                    dep_keys = set(_mod_identity_keys(dep_det.get("title", ""), dep_det.get("slug", ""), dep_det.get("author", "")))
+                    if dep_keys & already_keys or not dep_det.get("versions"):
+                        continue
+                    dep_res = self.install_content(
+                        instance_id=instance_id,
+                        source=d_src,
+                        project_id=d_pid,
+                        project_type="mod",
+                        install_deps=True,
+                        cancel_event=cancel_event,
+                    )
+                    if dep_res.get("installed"):
+                        deps_installed.append(dep_res["installed"])
+                        already_ids.add(d_pid)
+                        already_keys.update(dep_keys)
+                except InterruptedError:
+                    raise
+                except Exception:
+                    pass
+
+        return {
+            "migrated_count": migrated_count,
+            "disabled_count": disabled_count,
+            "deps_installed": deps_installed,
+            "mods": self.instance_mgr.list_installed_mods(instance_id),
+        }
+
+    # ---- Mod Health: Duplicate / Dependency / Loader Conflict Checker ----
+
+    def _read_jar_health(self, jar_path: Path) -> dict[str, Any]:
+        import io
+        import tomllib
+
+        info: dict[str, Any] = {
+            "filename": jar_path.name,
+            "name": jar_path.stem,
+            "root_ids": [],
+            "provided_ids": set(),
+            "loaders": set(),
+            "required_deps": set(),
+        }
+
+        def scan_zip_bytes(zf: zipfile.ZipFile, is_root: bool) -> None:
+            names = set(zf.namelist())
+            if "fabric.mod.json" in names:
+                info["loaders"].add("fabric")
+                try:
+                    data = json.loads(zf.read("fabric.mod.json").decode("utf-8", errors="ignore"))
+                    mid = str(data.get("id") or "").strip().lower()
+                    if mid:
+                        info["provided_ids"].add(mid)
+                        if is_root:
+                            info["root_ids"].append(mid)
+                            if data.get("name"):
+                                info["name"] = str(data["name"])
+                    for p in data.get("provides") or []:
+                        info["provided_ids"].add(str(p).strip().lower())
+                    if is_root and isinstance(data.get("depends"), dict):
+                        for dep_id in data["depends"].keys():
+                            info["required_deps"].add(str(dep_id).strip().lower())
+                except Exception:
+                    pass
+            if "quilt.mod.json" in names:
+                info["loaders"].add("quilt")
+                try:
+                    data = json.loads(zf.read("quilt.mod.json").decode("utf-8", errors="ignore"))
+                    ql = data.get("quilt_loader") or {}
+                    qid = str(ql.get("id") or "").strip().lower()
+                    if qid:
+                        info["provided_ids"].add(qid)
+                        if is_root and qid not in info["root_ids"]:
+                            info["root_ids"].append(qid)
+                    for prov in ql.get("provides") or []:
+                        pid = prov.get("id") if isinstance(prov, dict) else prov
+                        if pid:
+                            info["provided_ids"].add(str(pid).strip().lower())
+                    if is_root:
+                        for dep in ql.get("depends") or []:
+                            did = dep.get("id") if isinstance(dep, dict) else dep
+                            if isinstance(dep, dict) and dep.get("optional"):
+                                continue
+                            if did:
+                                info["required_deps"].add(str(did).strip().lower())
+                except Exception:
+                    pass
+            for toml_path, ldr_name in (("META-INF/neoforge.mods.toml", "neoforge"), ("META-INF/mods.toml", "forge")):
+                if toml_path in names:
+                    info["loaders"].add(ldr_name)
+                    try:
+                        parsed = tomllib.loads(zf.read(toml_path).decode("utf-8", errors="ignore"))
+                        mod_ids_here: list[str] = []
+                        for mod in parsed.get("mods", []) or []:
+                            mid = str(mod.get("modId") or "").strip().lower()
+                            if mid:
+                                info["provided_ids"].add(mid)
+                                mod_ids_here.append(mid)
+                                if is_root and mid not in info["root_ids"]:
+                                    info["root_ids"].append(mid)
+                                    if mod.get("displayName"):
+                                        info["name"] = str(mod["displayName"])
+                        if is_root:
+                            deps_tbl = parsed.get("dependencies") or {}
+                            for owner_id, dep_list in deps_tbl.items():
+                                if not isinstance(dep_list, list):
+                                    continue
+                                for dep in dep_list:
+                                    if not isinstance(dep, dict):
+                                        continue
+                                    is_req = dep.get("mandatory") is True or str(dep.get("type") or "").lower() == "required"
+                                    did = str(dep.get("modId") or "").strip().lower()
+                                    if is_req and did:
+                                        info["required_deps"].add(did)
+                    except Exception:
+                        pass
+
+            # Scan nested Jar-in-Jar (META-INF/jars/*.jar) so bundled libs count as provided
+            if is_root:
+                for n in names:
+                    if n.startswith("META-INF/jars/") and n.endswith(".jar"):
+                        try:
+                            raw_inner = zf.read(n)
+                            with zipfile.ZipFile(io.BytesIO(raw_inner), "r") as inner_zf:
+                                scan_zip_bytes(inner_zf, False)
+                        except Exception:
+                            pass
+
+        try:
+            with zipfile.ZipFile(jar_path, "r") as zf:
+                scan_zip_bytes(zf, True)
+        except Exception:
+            pass
+        return info
+
+    def check_instance_mod_health(self, instance_id: str) -> dict[str, Any]:
+        """Inspect enabled JARs in mods/ for duplicate IDs, loader mismatches, and missing dependencies."""
+        inst = self.instance_mgr.get_instance(instance_id)
+        loader = (inst.get("loader") or "vanilla").lower()
+        mc_dir = self.instance_mgr.get_mc_dir(instance_id)
+        mods_dir = mc_dir / "mods"
+        jars = sorted(p for p in mods_dir.iterdir() if p.is_file() and p.name.endswith(".jar")) if mods_dir.is_dir() else []
+
+        builtins = {
+            "minecraft", "java", "fmlcore", "javafml", "lowcodefml", "mclanguage",
+            "forge", "neoforge", "fabricloader", "quilt_loader", "mixinextras",
+        }
+        scanned = [self._read_jar_health(p) for p in jars]
+
+        provided_all: set[str] = set(builtins)
+        mod_id_files: dict[str, list[str]] = {}
+        for item in scanned:
+            provided_all.update(item["provided_ids"])
+            for mid in item["root_ids"]:
+                if mid not in builtins:
+                    mod_id_files.setdefault(mid, []).append(item["filename"])
+
+        has_connector = bool({"connector", "sinytra_connector"} & provided_all)
+        has_fabric_api = bool({"fabric-api", "fabric", "quilted_fabric_api", "forgified_fabric_api"} & provided_all)
+
+        duplicates = [{"mod_id": mid, "files": files} for mid, files in sorted(mod_id_files.items()) if len(files) > 1]
+
+        loader_mismatch: list[dict[str, Any]] = []
+        if loader != "vanilla":
+            for item in scanned:
+                ldrs = item["loaders"]
+                if not ldrs:
+                    continue
+                ok = loader in ldrs
+                if loader == "quilt" and "fabric" in ldrs:
+                    ok = True
+                if loader == "neoforge" and "forge" in ldrs and len(ldrs) == 1:
+                    ok = True
+                if loader == "forge" and has_connector and "fabric" in ldrs:
+                    ok = True
+                if not ok:
+                    loader_mismatch.append(
+                        {
+                            "filename": item["filename"],
+                            "name": item["name"],
+                            "jar_loaders": sorted(ldrs),
+                            "expected_loader": loader,
+                        }
+                    )
+
+        missing_map: dict[str, list[str]] = {}
+        for item in scanned:
+            for dep in item["required_deps"]:
+                if dep in provided_all or dep in item["provided_ids"]:
+                    continue
+                norm_dep = dep
+                if loader in ("fabric", "quilt") and (dep == "fabric" or re.fullmatch(r"fabric-[a-z0-9-]+-v\d+", dep)):
+                    if has_fabric_api:
+                        continue
+                    norm_dep = "fabric-api"
+                missing_map.setdefault(norm_dep, [])
+                if item["name"] not in missing_map[norm_dep]:
+                    missing_map[norm_dep].append(item["name"])
+
+        missing = [{"dep_id": k, "required_by": v} for k, v in sorted(missing_map.items())]
+        return {
+            "total_jars": len(jars),
+            "loader": loader,
+            "mc_version": inst.get("mc_version", ""),
+            "duplicates": duplicates,
+            "loader_mismatch": loader_mismatch,
+            "missing": missing,
+        }
+
+    def install_missing_dependencies(
+        self,
+        instance_id: str,
+        dep_ids: list[str],
+        progress_cb: Callable[[str], None] | None = None,
+    ) -> dict[str, Any]:
+        """Search and install missing mod dependencies by mod ID on Modrinth / CurseForge."""
+        inst = self.instance_mgr.get_instance(instance_id)
+        mc = inst.get("mc_version", "")
+        loader = (inst.get("loader") or "fabric").lower()
+
+        known_mr_ids: dict[str, str] = {
+            "fabric-api": "P7dR8mSH",
+            "cloth-config": "9s6osm5g",
+            "cloth_config": "9s6osm5g",
+            "architectury": "lhGA9TYQ",
+            "architectury-api": "lhGA9TYQ",
+            "curios": "vvuO3ImH",
+            "trinkets": "5aaWibi9",
+            "geckolib": "8BmcQJ2H",
+            "geckolib3": "8BmcQJ2H",
+            "citadel": "10B5y58f",
+            "yungsapi": "Ua7DFN59",
+            "midnightlib": "codAaoxh",
+            "fzzy_config": "hYTYd114",
+            "placeholder-api": "eXts2L7r",
+            "modmenu": "mOgUt4GM",
+            "balm": "MBAkmtvl",
+            "bookshelf": "uy4Cnpcm",
+            "puzzleslib": "QAGBst4M",
+            "moonlight": "twkfTQRg",
+            "collective": "e0M1UDsY",
+            "yet_another_config_lib_v3": "1eAoo2KR",
+            "iceberg": "5faXoLqX",
+        }
+
+        installed: list[str] = []
+        failed: list[str] = []
+
+        for dep in dep_ids:
+            d_clean = str(dep or "").strip().lower()
+            if not d_clean:
+                continue
+            if progress_cb:
+                progress_cb(f"Поиск зависимости {d_clean}...")
+            pid = known_mr_ids.get(d_clean)
+            src = "modrinth" if pid else ""
+
+            if not pid:
+                try:
+                    res = self._search_modrinth(query=d_clean, project_type="mod", mc_version=mc, loader=loader, category="", sort="downloads", offset=0, limit=5)
+                    d_norm = re.sub(r"[^a-z0-9]", "", d_clean)
+                    for hit in res.get("hits", []):
+                        sl_norm = re.sub(r"[^a-z0-9]", "", (hit.get("slug") or "").lower())
+                        t_norm = _norm_key(hit.get("title") or "")
+                        if sl_norm == d_norm or t_norm == d_norm or d_norm in sl_norm:
+                            src, pid = "modrinth", str(hit["id"])
+                            break
+                except Exception:
+                    pass
+
+            if not pid:
+                try:
+                    cf_res = self._search_curseforge(query=d_clean, project_type="mod", mc_version=mc, loader=loader, category="", sort="downloads", offset=0, limit=5)
+                    d_norm = re.sub(r"[^a-z0-9]", "", d_clean)
+                    for hit in cf_res.get("hits", []):
+                        sl_norm = re.sub(r"[^a-z0-9]", "", (hit.get("slug") or "").lower())
+                        if sl_norm == d_norm or d_norm in sl_norm:
+                            src, pid = "curseforge", str(hit["id"])
+                            break
+                except Exception:
+                    pass
+
+            if src and pid:
+                try:
+                    r = self.install_content(instance_id=instance_id, source=src, project_id=pid, project_type="mod", install_deps=True, progress_cb=progress_cb)
+                    installed.append(r.get("installed") or d_clean)
+                    continue
+                except Exception:
+                    pass
+            failed.append(d_clean)
+
+        return {"installed": installed, "failed": failed}

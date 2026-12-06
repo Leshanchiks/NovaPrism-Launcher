@@ -1313,7 +1313,7 @@ body[data-compact="on"] .sidebar-creator { display: none; }
 
 .mods-results-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
   gap: 14px;
 }
 .mod-card {
@@ -1340,9 +1340,9 @@ body[data-compact="on"] .sidebar-creator { display: none; }
   background: rgba(255, 255, 255, 0.06);
   flex-shrink: 0;
 }
-.mod-card-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
-.mod-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.mod-title { font-size: 14.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mod-card-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.mod-card-top { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 6px 8px; }
+.mod-title { font-size: 14.5px; font-weight: 700; flex: 1 1 180px; min-width: 140px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .source-pill {
   font-size: 10px;
   font-weight: 700;
@@ -1367,12 +1367,16 @@ body[data-compact="on"] .sidebar-creator { display: none; }
 .mod-card-foot {
   margin-top: auto;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   font-size: 11.5px;
   color: var(--text-muted);
   padding-top: 4px;
 }
+.mod-card-foot > span { white-space: nowrap; flex-shrink: 0; }
+.mod-card-foot .header-actions { flex-wrap: wrap; justify-content: flex-end; margin-left: auto; }
 
 .pagination-row {
   display: flex;
@@ -2573,11 +2577,114 @@ body[data-compact="on"] .sidebar-creator { display: none; }
   color: #e2e8f0;
 }
 
+/* Loader Migration Modal */
+.mig-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.mig-items-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mig-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(13, 18, 29, 0.62);
+}
+.mig-row.is-ready {
+  border-color: rgba(52, 211, 153, 0.28);
+}
+.mig-row.is-missing {
+  opacity: 0.72;
+}
+.mig-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+.mig-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mig-name {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mig-sub {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mig-status-pill {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.mig-status-pill.ready {
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(52, 211, 153, 0.42);
+  color: #6ee7b7;
+}
+.mig-status-pill.compatible {
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  color: #7dd3fc;
+}
+.mig-status-pill.missing {
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  color: #fca5a5;
+}
+.ram-hint-bar {
+  margin-top: 6px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 1px solid rgba(251, 191, 36, 0.36);
+  background: rgba(245, 158, 11, 0.12);
+  color: #fde68a;
+}
+.pack-prio-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 8px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #7dd3fc;
+}
+
 .source-pills-row {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 5px;
-  flex-shrink: 0;
+  max-width: 100%;
 }
 .source-choice-btn {
   width: 100%;

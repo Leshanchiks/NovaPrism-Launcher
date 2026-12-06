@@ -319,6 +319,23 @@
     "Подключиться": "Join",
     "+ Бэкап": "+ Backup",
     "Восстановить": "Restore",
+    "⇄ Сменить загрузчик": "⇄ Switch Loader",
+    "⇄ Перенести моды на другой загрузчик": "⇄ Migrate Mods to Another Loader",
+    "Перенос сборки на другой загрузчик": "Migrate Instance to Another Loader",
+    "Новый загрузчик": "Target Loader",
+    "Найти моды": "Find Mods",
+    "Отключать несовместимые (.disabled)": "Disable incompatible (.disabled)",
+    "Перенести выбранные моды": "Migrate Selected Mods",
+    "Загрузчик изменён": "Loader Changed",
+    "Оставить без переноса": "Keep Without Migrating",
+    "Перенести моды": "Migrate Mods",
+    "Зависимости": "Dependencies",
+    "Снапшоты": "Snapshots",
+    "Зависимости и конфликты модов": "Mod Dependencies & Conflicts",
+    "Докачать недостающие": "Install Missing",
+    "Снапшоты сборки": "Instance Snapshots",
+    "+ Создать снимок": "+ Create Snapshot",
+    "Восстановить": "Restore",
   };
 
   const _origText = new WeakMap();

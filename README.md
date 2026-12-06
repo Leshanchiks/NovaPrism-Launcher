@@ -7,7 +7,7 @@
   </p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-1.1.3-38bdf8?style=for-the-badge" alt="Version 1.1.3" />
+    <img src="https://img.shields.io/badge/version-1.1.4-38bdf8?style=for-the-badge" alt="Version 1.1.4" />
     <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-6ee7b7?style=for-the-badge&logo=windows" alt="Windows x64" />
     <img src="https://img.shields.io/badge/i18n-RU%20%7C%20EN-38bdf8?style=for-the-badge" alt="RU / EN" />
     <img src="https://img.shields.io/badge/license-MIT-93a3bc?style=for-the-badge" alt="MIT License" />
@@ -34,7 +34,9 @@
 ### Основные возможности
 
 - **Сборки и лоадеры** — Vanilla, Fabric, Forge, NeoForge и Quilt. В параметрах сборки можно менять версию Minecraft и версию загрузчика. Импорт `.mrpack` и сборок из Prism Launcher (с подтягиванием метаданных, иконок и ссылок на моды).
-- **Каталог Modrinth и CurseForge** — поиск модов, модпаков, шейдеров, ресурспаков и миров, установка зависимостей, отметка уже установленных позиций, смена версии прямо из списка или каталога и переход на страницу проекта на сайте.
+- **Каталог Modrinth и CurseForge** — поиск модов, модпаков, шейдеров, ресурспаков и миров, фильтр `Client` / `Server`, установка зависимостей, отметка уже установленных позиций, смена версии и переход на страницу проекта.
+- **Визуальный редактор конфигов модов** — настройка модов прямо в лаунчере вместо ручной правки файлов: переключатели, ползунки с диапазонами, кнопки выбора, подбор биомов из сборки и автоперевод параметров на русский.
+- **Перенос загрузчика, зависимости и снапшоты** — подбор и перенос установленных модов на другой модлоадер, проверка дубликатов и недостающих библиотек по `.jar`, снимки сборки (`mods/` + `config/` + `options.txt`), порядок ресурспаков и проверка RAM.
 - **Пресет новых сборок и `options.txt`** — общие параметры (RAM, разрешение, лоадер, прорисовка, FPS, FOV, графика, управление, звук), импорт настроек из существующей сборки и применение ко всем сборкам.
 - **Быстрый запуск и управление процессом** — готовые сборки запускаются без повторной проверки скачанных файлов; во время загрузки или запуска действие можно прервать, а запущенную игру перезапустить или закрыть из верхней панели.
 - **Миры, серверы и пресеты модов** — вход сразу в мир или на сервер (с проверкой пинга), ZIP-бэкапы миров и шаблоны сборок с подбором совместимых версий.
@@ -60,7 +62,9 @@
 ### Key Features
 
 - **Instances & Loaders** — Vanilla, Fabric, Forge, NeoForge, and Quilt. Switch Minecraft version and loader version in instance settings. Import `.mrpack` archives and Prism Launcher instances (with automatic metadata, icon, and project link resolution).
-- **Modrinth + CurseForge Catalog** — Search mods, modpacks, shaders, resource packs, and worlds, resolve dependencies, see installed status in the catalog, switch mod versions inline or from details, and open project pages directly on Modrinth or CurseForge.
+- **Modrinth + CurseForge Catalog** — Search mods, modpacks, shaders, resource packs, and worlds, filter by `Client` / `Server`, resolve dependencies, see installed status in the catalog, switch mod versions inline, and open project pages directly.
+- **Visual Mod Config Editor** — Configure `.toml`, `.json`, `.json5`, `.ini`, `.cfg`, and `.txt` mod configs with switches, sliders, option pills, instance-aware biome/entity pickers, and optional Russian auto-translation.
+- **Loader Migration, Mod Health & Snapshots** — Migrate installed mods to another mod loader, scan `.jar` manifests for duplicates or missing dependencies, save/restore instance snapshots (`mods/` + `config/` + `options.txt`), reorder resource packs, and check RAM sizing.
 - **Global Default Preset & `options.txt`** — Default RAM, resolution, loader, render distance, FPS, FOV, video settings, keybinds, and audio applied to new instances, plus one-click import from an instance or apply-to-all.
 - **Fast Launch & Process Controls** — Installed instances skip redundant re-verification on launch; cancel active launches or installs at any time, and restart or force-stop running instances from the top bar.
 - **Worlds, Servers & Mod Presets** — Quick Play into worlds or servers (with ping check), ZIP world backups, and reusable mod presets with compatibility resolution.
@@ -76,8 +80,8 @@
   <table>
     <tr>
       <td width="50%" align="center">
-        <img src="docs/screenshots/launcher_mods.png" alt="Modrinth &amp; CurseForge Catalog" /><br/>
-        <sub><b>Modrinth + CurseForge Catalog</b></sub>
+        <img src="docs/screenshots/launcher_mod_config.png" alt="Visual Mod Config Editor" /><br/>
+        <sub><b>Визуальный редактор конфигов модов / Mod Config Editor</b></sub>
       </td>
       <td width="50%" align="center">
         <img src="docs/screenshots/launcher_presets.png" alt="Modpack Presets" /><br/>
@@ -86,11 +90,17 @@
     </tr>
     <tr>
       <td width="50%" align="center">
+        <img src="docs/screenshots/launcher_mods.png" alt="Modrinth &amp; CurseForge Catalog" /><br/>
+        <sub><b>Modrinth + CurseForge Catalog</b></sub>
+      </td>
+      <td width="50%" align="center">
         <img src="docs/screenshots/launcher_accounts_3d.png" alt="Account Cards" /><br/>
         <sub><b>Microsoft &amp; Offline 3D Skins</b></sub>
       </td>
-      <td width="50%" align="center">
-        <img src="docs/screenshots/setup_installer.png" alt="Setup" /><br/>
+    </tr>
+    <tr>
+      <td colspan="2" align="center">
+        <img src="docs/screenshots/setup_installer.png" alt="Setup" width="50%" /><br/>
         <sub><b>NovaPrism Setup</b></sub>
       </td>
     </tr>

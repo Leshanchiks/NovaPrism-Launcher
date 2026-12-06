@@ -1065,6 +1065,9 @@
           <div class="detail-mods-toolbar">
             <input type="text" id="detail-mod-filter" placeholder="Фильтр установленных модов..." />
             <div class="header-actions">
+              <button class="btn btn-glass btn-sm" id="btn-check-mod-health" title="Проверить дубликаты и недостающие зависимости в mods/">Зависимости</button>
+              <button class="btn btn-glass btn-sm" id="btn-open-snapshots" title="Снимки сборки (моды + конфиги + options.txt)">Снапшоты</button>
+              <button class="btn btn-glass btn-sm" id="btn-detail-migrate-loader" title="Найти и перенести моды на другой загрузчик">⇄ Сменить загрузчик</button>
               <button class="btn btn-glass btn-sm" id="btn-detail-add-mods">+ Скачать моды</button>
               <button class="btn btn-glass btn-sm" id="btn-check-updates">Проверить обновления</button>
               <button class="btn btn-primary btn-sm hidden" id="btn-apply-updates">Обновить все</button>
@@ -1122,6 +1125,7 @@
             <label class="field">
               <span>RAM (MB) — пусто = глобальное (<span id="detail-ram-val">Авто</span>)</span>
               <input type="range" id="detail-edit-ram" min="1024" max="16384" step="512" value="4096" />
+              <div id="detail-ram-hint" class="ram-hint-bar hidden"></div>
             </label>
           </div>
           <div class="field-row">
@@ -1143,6 +1147,10 @@
               <span>Версия загрузчика</span>
               <select id="detail-edit-loader-ver"><option value="">Последняя стабильная</option></select>
             </label>
+          </div>
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:10px;">
+            <span class="muted" style="font-size:12px;">Можно сразу подобрать совместимые версии модов при смене загрузчика</span>
+            <button type="button" class="btn btn-glass btn-sm" id="btn-settings-migrate-loader">⇄ Перенести моды на другой загрузчик</button>
           </div>
           <div class="field">
             <div class="field-header-row">
@@ -1442,6 +1450,116 @@
           <button type="button" class="btn btn-glass" id="btn-mc-cfg-reload">Сбросить</button>
           <button type="button" class="btn btn-primary" id="btn-mc-cfg-save">Сохранить</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: MOD DEPENDENCY & CONFLICT CHECK -->
+  <div id="modal-mod-health" class="modal-backdrop hidden">
+    <div class="modal glass-panel modal-lg mod-config-modal">
+      <div class="modal-header">
+        <div>
+          <h2>Зависимости и конфликты модов</h2>
+          <p class="muted" id="mh-sub">Анализ файлов .jar в папке mods/</p>
+        </div>
+        <button class="modal-close" data-close="modal-mod-health">✕</button>
+      </div>
+      <div class="modal-body mc-cfg-body">
+        <div id="mh-summary" class="mig-summary hidden"></div>
+        <div id="mh-body" class="mig-items-list"></div>
+      </div>
+      <div class="modal-footer" style="justify-content:space-between; align-items:center;">
+        <span class="muted" id="mh-foot-status"></span>
+        <div class="header-actions" style="gap:8px">
+          <button type="button" class="btn btn-glass" data-close="modal-mod-health">Закрыть</button>
+          <button type="button" class="btn btn-primary hidden" id="btn-mh-install-missing">Докачать недостающие</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: INSTANCE SNAPSHOTS -->
+  <div id="modal-inst-snapshots" class="modal-backdrop hidden">
+    <div class="modal glass-panel modal-lg">
+      <div class="modal-header">
+        <div>
+          <h2>Снапшоты сборки</h2>
+          <p class="muted" id="snap-sub">Быстрый снимок модов, конфигов и options.txt с откатом в 1 клик</p>
+        </div>
+        <button class="modal-close" data-close="modal-inst-snapshots">✕</button>
+      </div>
+      <div class="mc-cfg-toolbar">
+        <div class="mc-cfg-search-wrap" style="flex:1">
+          <input type="text" id="snap-label-input" placeholder="Название снимка (необязательно)..." />
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-snap-create">+ Создать снимок</button>
+      </div>
+      <div class="modal-body mc-cfg-body">
+        <div id="snap-list" class="mig-items-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: LOADER MIGRATION -->
+  <div id="modal-migrate-loader" class="modal-backdrop hidden">
+    <div class="modal glass-panel modal-lg mod-config-modal">
+      <div class="modal-header">
+        <div>
+          <h2 id="mig-title">Перенос сборки на другой загрузчик</h2>
+          <p class="muted" id="mig-sub">Поиск модов под выбранный модлоадер на Modrinth и CurseForge</p>
+        </div>
+        <button class="modal-close" data-close="modal-migrate-loader">✕</button>
+      </div>
+      <div class="mc-cfg-toolbar">
+        <div class="filter-group" style="min-width:150px">
+          <label for="mig-target-loader">Новый загрузчик</label>
+          <select id="mig-target-loader">
+            <option value="forge">Forge</option>
+            <option value="fabric">Fabric</option>
+            <option value="neoforge">NeoForge</option>
+            <option value="quilt">Quilt</option>
+          </select>
+        </div>
+        <div class="filter-group" style="min-width:130px">
+          <label for="mig-target-mc">Версия Minecraft</label>
+          <select id="mig-target-mc"></select>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-mig-scan" style="align-self:flex-end;">Найти моды</button>
+        <label class="preset-subtoggle" style="margin-left:auto; align-self:flex-end;" title="Отключать несовместимые старые .jar файлы, для которых не найдена версия под новый загрузчик">
+          <input type="checkbox" id="mig-disable-unmatched" checked />
+          <span>Отключать несовместимые (.disabled)</span>
+        </label>
+      </div>
+      <div class="modal-body mc-cfg-body">
+        <div id="mig-summary-strip" class="mig-summary hidden"></div>
+        <div id="mig-items-list" class="mig-items-list"></div>
+      </div>
+      <div class="modal-footer" style="justify-content:space-between; align-items:center;">
+        <span class="muted" id="mig-foot-status"></span>
+        <div class="header-actions" style="gap:8px">
+          <button type="button" class="btn btn-glass" data-close="modal-migrate-loader">Отмена</button>
+          <button type="button" class="btn btn-primary" id="btn-mig-apply" disabled>Перенести выбранные моды</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: OPTIONAL MIGRATE PROMPT AFTER LOADER CHANGE -->
+  <div id="modal-migrate-prompt" class="modal-backdrop hidden">
+    <div class="modal glass-panel modal-sm">
+      <div class="modal-header">
+        <div>
+          <h2 id="mig-prompt-title">Загрузчик изменён</h2>
+          <p class="muted" id="mig-prompt-sub">Настройки сборки сохранены</p>
+        </div>
+        <button class="modal-close" data-close="modal-migrate-prompt">✕</button>
+      </div>
+      <div class="modal-body">
+        <p id="mig-prompt-text" style="font-size:13.5px; line-height:1.5; margin:0;"></p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-glass" id="btn-mig-prompt-skip">Оставить без переноса</button>
+        <button type="button" class="btn btn-primary" id="btn-mig-prompt-go">Перенести моды</button>
       </div>
     </div>
   </div>

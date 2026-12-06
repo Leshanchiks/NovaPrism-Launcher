@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "NovaPrism Launcher"
-APP_VERSION = "1.1.3"
+APP_VERSION = "1.1.4"
 APP_AUTHOR = "Levas_Ananas"
 
 if getattr(sys, "frozen", False):
@@ -232,4 +232,31 @@ def save_settings(new_settings: dict[str, Any]) -> dict[str, Any]:
             cur_preset = load_settings().get("new_instance_preset") or DEFAULT_SETTINGS["new_instance_preset"]
             merged["new_instance_preset"] = _merge_preset_dict(cur_preset, preset_upd)
     save_json(CONFIG_PATH, merged)
+    return merged
+
+
+class _MEMORYSTATUSEX(ctypes.Structure):
+    _fields_ = [
+        ("dwLength", ctypes.c_ulong),
+        ("dwMemoryLoad", ctypes.c_ulong),
+        ("ullTotalPhys", ctypes.c_ulonglong),
+        ("ullAvailPhys", ctypes.c_ulonglong),
+        ("ullTotalPageFile", ctypes.c_ulonglong),
+        ("ullAvailPageFile", ctypes.c_ulonglong),
+        ("ullTotalVirtual", ctypes.c_ulonglong),
+        ("ullAvailVirtual", ctypes.c_ulonglong),
+        ("sullAvailExtendedVirtual", ctypes.c_ulonglong),
+    ]
+
+
+def get_system_ram_mb() -> int:
+    """Return total physical system RAM in megabytes."""
+    try:
+        stat = _MEMORYSTATUSEX()
+        stat.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+            return max(2048, int(stat.ullTotalPhys // (1024 * 1024)))
+    except Exception:
+        pass
+    return 16384
     return merged
