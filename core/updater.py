@@ -4,21 +4,24 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 from pathlib import Path
 from typing import Any, Callable
 
 import requests
 
-from core.config import APP_VERSION
+from core.config import APP_VERSION, BASE_DIR, DATA_DIR
 
 GITHUB_OWNER = "Leshanchiks"
 GITHUB_REPO = "NovaPrism-Launcher"
 RELEASES_LATEST_API = f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE_URL = f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases"
+MAIN_BRANCH_ZIP_URL = f"https://codeload.github.com/{GITHUB_OWNER}/{GITHUB_REPO}/zip/refs/heads/main"
 
 _REQUEST_HEADERS = {
     "Accept": "application/vnd.github+json",
@@ -195,6 +198,9 @@ def download_and_apply_update(
     is_frozen = bool(getattr(sys, "frozen", False))
     pid = os.getpid()
 
+    # Drop any previous live_patch before switching to a fresh release binary
+    shutil.rmtree(DATA_DIR / "live_patch", ignore_errors=True)
+
     if not is_frozen:
         subprocess.Popen([str(dest_path)], cwd=str(update_dir))
         if on_progress:
@@ -256,3 +262,120 @@ def download_and_apply_update(
     if on_exit_request:
         on_exit_request()
     return {"started": True, "will_exit": True, "mode": mode, "path": str(dest_path)}
+
+
+def force_update_from_main(
+    on_progress: Callable[[float, str, str], None] | None = None,
+    on_exit_request: Callable[[], None] | None = None,
+) -> dict[str, Any]:
+    """Download latest code/UI from GitHub main branch, apply patch/files, and relaunch."""
+    import json
+
+    update_dir = Path(tempfile.gettempdir()) / "NovaPrismUpdate"
+    update_dir.mkdir(parents=True, exist_ok=True)
+    zip_path = update_dir / "main.zip"
+    tmp_path = update_dir / "main.zip.part"
+
+    if on_progress:
+        on_progress(5.0, "connecting", "GitHub main")
+
+    with requests.get(MAIN_BRANCH_ZIP_URL, headers={"User-Agent": _REQUEST_HEADERS["User-Agent"]}, stream=True, timeout=60) as resp:
+        resp.raise_for_status()
+        total = int(resp.headers.get("Content-Length") or 0)
+        downloaded = 0
+        last_emit = 0.0
+        with tmp_path.open("wb") as fh:
+            for chunk in resp.iter_content(chunk_size=65536):
+                if not chunk:
+                    continue
+                fh.write(chunk)
+                downloaded += len(chunk)
+                now = time.monotonic()
+                if on_progress and (now - last_emit >= 0.08 or (total > 0 and downloaded >= total)):
+                    last_emit = now
+                    pct = min(88.0, 8.0 + (downloaded / total) * 80.0) if total > 0 else 55.0
+                    mb_done = downloaded / (1024 * 1024)
+                    mb_tot = total / (1024 * 1024) if total > 0 else 0.0
+                    detail = f"{mb_done:.1f} / {mb_tot:.1f} MB" if total > 0 else f"{mb_done:.1f} MB"
+                    on_progress(pct, "downloading", detail)
+
+    os.replace(tmp_path, zip_path)
+    if on_progress:
+        on_progress(92.0, "applying", "main.zip")
+
+    is_frozen = bool(getattr(sys, "frozen", False))
+    target_root = (DATA_DIR / "live_patch") if is_frozen else BASE_DIR
+    target_root.mkdir(parents=True, exist_ok=True)
+
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        names = zf.namelist()
+        root_prefix = names[0].split("/", 1)[0] + "/" if names and "/" in names[0] else ""
+        stage_dir = update_dir / "main_stage"
+        if stage_dir.exists():
+            shutil.rmtree(stage_dir, ignore_errors=True)
+        stage_dir.mkdir(parents=True, exist_ok=True)
+
+        extracted = 0
+        for info in zf.infolist():
+            if info.is_dir() or not info.filename.startswith(root_prefix):
+                continue
+            rel = info.filename[len(root_prefix):].lstrip("/")
+            if not (rel.startswith("core/") or rel.startswith("ui/") or rel == "main.py"):
+                continue
+            out_p = (stage_dir / rel).resolve()
+            if stage_dir.resolve() not in out_p.parents:
+                continue
+            out_p.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(info, "r") as src, out_p.open("wb") as dst:
+                shutil.copyfileobj(src, dst)
+            extracted += 1
+
+        if extracted == 0:
+            raise RuntimeError("Архив main.zip не содержит файлов core/ или ui/.")
+
+        for sub in ("core", "ui"):
+            src_sub = stage_dir / sub
+            dst_sub = target_root / sub
+            if src_sub.is_dir():
+                if dst_sub.exists():
+                    shutil.rmtree(dst_sub, ignore_errors=True)
+                shutil.copytree(src_sub, dst_sub)
+        if (stage_dir / "main.py").is_file() and not is_frozen:
+            shutil.copy2(stage_dir / "main.py", target_root / "main.py")
+
+    if is_frozen:
+        exe_mtime = Path(sys.executable).resolve().stat().st_mtime
+        manifest = {
+            "base_version": APP_VERSION,
+            "exe_mtime": exe_mtime,
+            "updated_at": time.time(),
+        }
+        (target_root / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+
+    # Relaunch app after current process exits cleanly
+    pid = os.getpid()
+    ps_script = update_dir / "relaunch_main.ps1"
+    launch_exe = str(Path(sys.executable).resolve())
+    launch_args = "" if is_frozen else f" -ArgumentList '\"{BASE_DIR / 'main.py'}\"'"
+    launch_wd = str(Path(sys.executable).resolve().parent if is_frozen else BASE_DIR)
+    ps_body = (
+        f"$targetPid = {pid}\n"
+        "for ($i = 0; $i -lt 50; $i++) {\n"
+        "  if (-not (Get-Process -Id $targetPid -ErrorAction SilentlyContinue)) { break }\n"
+        "  Start-Sleep -Milliseconds 200\n"
+        "}\n"
+        "Start-Sleep -Milliseconds 250\n"
+        f"Start-Process -FilePath '{_ps_escape(launch_exe)}'{launch_args} -WorkingDirectory '{_ps_escape(launch_wd)}'\n"
+    )
+    ps_script.write_text(ps_body, encoding="utf-8")
+    subprocess.Popen(
+        ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", str(ps_script)],
+        cwd=str(update_dir),
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+
+    if on_progress:
+        on_progress(100.0, "restarting", "GitHub main")
+    if on_exit_request:
+        on_exit_request()
+    return {"started": True, "will_exit": True, "mode": "force_main", "path": str(target_root)}

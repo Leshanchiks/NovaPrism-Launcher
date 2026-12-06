@@ -7,6 +7,7 @@ import ctypes.wintypes as wt
 import json
 import os
 import shutil
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -14,6 +15,27 @@ from pathlib import Path
 from typing import Any
 
 import webview
+
+# Apply GitHub live_patch overrides BEFORE importing core modules when running frozen .exe
+_LIVE_PATCH_DIR: Path | None = None
+if getattr(sys, "frozen", False):
+    try:
+        _exe_path = Path(sys.executable).resolve()
+        _exe_dir = _exe_path.parent
+        _d_dir = (_exe_dir / "data") if (_exe_dir / "portable.flag").exists() else (
+            Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "NovaPrismLauncher" / "data"
+        )
+        _lp = _d_dir / "live_patch"
+        _man_f = _lp / "manifest.json"
+        if (_lp / "core").is_dir() and _man_f.is_file():
+            _man = json.loads(_man_f.read_text(encoding="utf-8"))
+            if float(_man.get("exe_mtime", 0)) >= (_exe_path.stat().st_mtime - 2.0):
+                sys.path.insert(0, str(_lp))
+                _LIVE_PATCH_DIR = _lp
+            else:
+                shutil.rmtree(_lp, ignore_errors=True)
+    except Exception:
+        pass
 
 from core.accounts import AccountManager, extract_code_from_redirect, get_ms_login_url
 from core.config import (
@@ -39,7 +61,7 @@ from core.presets import PresetManager
 from core import mod_configs, updater as app_updater
 from core import world_tools
 
-UI_DIR = BUNDLE_DIR / "ui"
+UI_DIR = (_LIVE_PATCH_DIR / "ui") if (_LIVE_PATCH_DIR and (_LIVE_PATCH_DIR / "ui" / "index.html").is_file()) else (BUNDLE_DIR / "ui")
 UI_INDEX = UI_DIR / "index.html"
 UI_TRAY = UI_DIR / "tray.html"
 APP_ICO = UI_DIR / "assets" / "novaprism.ico"
@@ -1173,6 +1195,25 @@ class NovaAPI:
         threading.Thread(target=_worker, daemon=True).start()
         return True
 
+    def force_app_update(self) -> bool:
+        def _worker() -> None:
+            def _on_prog(pct: float, stage: str, detail: str) -> None:
+                self._eval(
+                    f"window.novaOnUpdateProgress({pct:.1f}, {json.dumps(stage)}, {json.dumps(detail)})"
+                )
+
+            try:
+                res = app_updater.force_update_from_main(
+                    on_progress=_on_prog,
+                    on_exit_request=lambda: threading.Timer(0.25, self.exit_app).start(),
+                )
+                self._eval(f"window.novaOnUpdateStarted({json.dumps(res)})")
+            except Exception as exc:
+                self._eval(f"window.novaOnUpdateError({json.dumps(str(exc))})")
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return True
+
     def open_external_url(self, url: str) -> bool:
         target = str(url or "").strip()
         if target.startswith(("https://", "http://")):
@@ -1367,6 +1408,25 @@ class NovaAPI:
             except Exception as exc:
                 self._emit_progress("", 0, 0)
                 self._emit_toast(str(exc), "error")
+
+        threading.Thread(target=_worker, daemon=True).start()
+        return True
+
+    def force_app_update(self) -> bool:
+        def _worker() -> None:
+            def _on_prog(pct: float, stage: str, detail: str) -> None:
+                self._eval(
+                    f"window.novaOnUpdateProgress({pct:.1f}, {json.dumps(stage)}, {json.dumps(detail)})"
+                )
+
+            try:
+                res = app_updater.force_update_from_main(
+                    on_progress=_on_prog,
+                    on_exit_request=lambda: threading.Timer(0.25, self.exit_app).start(),
+                )
+                self._eval(f"window.novaOnUpdateStarted({json.dumps(res)})")
+            except Exception as exc:
+                self._eval(f"window.novaOnUpdateError({json.dumps(str(exc))})")
 
         threading.Thread(target=_worker, daemon=True).start()
         return True

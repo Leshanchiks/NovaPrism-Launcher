@@ -31,6 +31,7 @@
     "Открыть на GitHub": "Open on GitHub",
     "Проверить снова": "Check Again",
     "Проверить": "Recheck",
+    "Обновить с GitHub": "Force Update (GitHub)",
     "Позже": "Later",
     "Обновить и перезапустить": "Update & Restart",
     "Обновить сейчас": "Update Now",

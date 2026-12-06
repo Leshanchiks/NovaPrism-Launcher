@@ -284,6 +284,8 @@ class ModRepository:
 
         mr_hits: list[dict[str, Any]] = []
         cf_hits: list[dict[str, Any]] = []
+        mr_raw = 0
+        cf_raw = 0
         mr_total = 0
         cf_total = 0
         per_src_limit = limit if source != "all" else max(15, limit)
@@ -298,6 +300,7 @@ class ModRepository:
                 try:
                     mr_res = fut_mr.result()
                     mr_hits = mr_res["hits"]
+                    mr_raw = int(mr_res.get("raw_count", len(mr_hits)))
                     mr_total = int(mr_res["total"])
                     total_hits += mr_total
                 except Exception as exc:
@@ -307,6 +310,7 @@ class ModRepository:
                 try:
                     cf_res = fut_cf.result()
                     cf_hits = cf_res["hits"]
+                    cf_raw = int(cf_res.get("raw_count", len(cf_hits)))
                     cf_total = int(cf_res["total"])
                     total_hits += cf_total
                 except Exception as exc:
@@ -316,8 +320,8 @@ class ModRepository:
         if source == "curseforge" and environment in ("client", "client_only", "server") and not errors:
             errors.append("CurseForge API не поддерживает точный фильтр Client/Server — для него лучше выбрать Modrinth.")
         has_more = (
-            (len(mr_hits) >= per_src_limit and (mr_offset + len(mr_hits) < mr_total))
-            or (len(cf_hits) >= per_src_limit and (cf_offset + len(cf_hits) < cf_total))
+            (mr_raw >= per_src_limit and (mr_offset + mr_raw < mr_total))
+            or (cf_raw >= per_src_limit and (cf_offset + cf_raw < cf_total))
         )
 
         payload = {"items": results, "total": total_hits, "has_more": has_more, "errors": errors}
@@ -386,6 +390,7 @@ class ModRepository:
                     "url": f"https://modrinth.com/{item.get('project_type', 'mod')}/{item.get('slug', item['project_id'])}",
                 }
             )
+        raw_count = len(hits)
         if project_type in ("mod", "modpack") and hits:
             if environment in ("client", "client_only"):
                 strict = [h for h in hits if h.get("server_side") == "unsupported"]
@@ -395,7 +400,7 @@ class ModRepository:
                 strict = [h for h in hits if h.get("client_side") == "unsupported"]
                 if strict:
                     hits = strict
-        return {"hits": hits, "total": payload.get("total_hits", len(hits))}
+        return {"hits": hits, "raw_count": raw_count, "total": payload.get("total_hits", raw_count)}
 
     def _search_curseforge(
         self,

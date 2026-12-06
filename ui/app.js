@@ -3804,6 +3804,7 @@ function renderUpdateModalContent() {
   const titleEl = document.getElementById("upd-modal-title");
   const notesEl = document.getElementById("upd-notes-wrap");
   const installBtn = document.getElementById("btn-upd-install");
+  const forceBtn = document.getElementById("btn-upd-force");
   const recheckBtn = document.getElementById("btn-upd-recheck");
 
   if (!info) {
@@ -3834,6 +3835,7 @@ function renderUpdateModalContent() {
   }
 
   installBtn.disabled = state.updateDownloading;
+  if (forceBtn) forceBtn.disabled = state.updateDownloading || state.updateChecking;
   recheckBtn.disabled = state.updateChecking || state.updateDownloading;
 }
 
@@ -3887,6 +3889,28 @@ async function startAppUpdate() {
   }
 }
 
+async function startForceAppUpdate() {
+  if (!api() || state.updateDownloading) return;
+  const en = _isEn();
+  state.updateDownloading = true;
+  state.updateProgressPct = 5;
+  renderTopUpdateButton();
+  renderUpdateModalContent();
+
+  const progWrap = document.getElementById("upd-progress-wrap");
+  progWrap?.classList.remove("hidden");
+  document.getElementById("upd-prog-stage").textContent = en ? "Downloading latest files from GitHub..." : "Скачивание изменений с GitHub...";
+  document.getElementById("upd-prog-pct").textContent = "5%";
+  document.getElementById("upd-prog-fill").style.width = "5%";
+  document.getElementById("upd-prog-detail").textContent = "main";
+
+  try {
+    await api().force_app_update();
+  } catch (e) {
+    window.novaOnUpdateError(String(e));
+  }
+}
+
 function bindUpdateUI() {
   document.getElementById("global-task-info")?.addEventListener("click", () => {
     const pill = document.getElementById("global-task-pill");
@@ -3928,6 +3952,7 @@ function bindUpdateUI() {
     api()?.open_external_url(url);
   });
   document.getElementById("btn-upd-install")?.addEventListener("click", startAppUpdate);
+  document.getElementById("btn-upd-force")?.addEventListener("click", startForceAppUpdate);
 }
 
 window.novaOnUpdateProgress = (pct, stage, detail) => {
