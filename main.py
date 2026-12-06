@@ -346,6 +346,15 @@ class NovaAPI:
             self._discord.set_enabled(enabled)
             if enabled and not self._launcher.get_running_instances():
                 self._discord.set_activity("В меню лаунчера", "Выбирает сборку")
+        if self._tray_window and ("language" in updates or "accent" in updates or "custom_accent" in updates or "custom_accent_2" in updates or "discord_rpc" in updates):
+            try:
+                payload = json.dumps(self.tray_get_state())
+                threading.Thread(
+                    target=lambda: self._tray_window and self._tray_window.evaluate_js(f"window.novaTrayRender({payload})"),
+                    daemon=True,
+                ).start()
+            except Exception:
+                pass
         return res
 
     def pick_app_wallpaper(self) -> dict[str, Any] | None:
@@ -1237,13 +1246,43 @@ class NovaAPI:
         except Exception:
             pass
 
+    def tray_resize(self, content_h: int) -> None:
+        if not self._tray_window:
+            return
+        popup_w = 290
+        target_h = max(320, min(int(content_h or 420), 620))
+
+        def _resize() -> None:
+            try:
+                from System.Drawing import Point, Size
+                from System.Windows.Forms import Cursor, Screen
+
+                native = getattr(self._tray_window, "native", None)
+                if native is None:
+                    return
+                pt = Cursor.Position
+                wa = Screen.FromPoint(pt).WorkingArea
+                scale = float(native.DeviceDpi or 96) / 96.0
+                phys_h = int(round(target_h * scale))
+                phys_w = int(round(popup_w * scale))
+                prev_bottom = native.Location.Y + native.ClientSize.Height
+                native.ClientSize = Size(phys_w, phys_h)
+                cur_loc = native.Location
+                x = max(wa.Left + 8, min(cur_loc.X, wa.Right - phys_w - 8))
+                y = max(wa.Top + 8, min(prev_bottom - phys_h, wa.Bottom - phys_h - 8))
+                native.Location = Point(x, y)
+            except Exception:
+                pass
+
+        self._invoke_ui(_resize)
+
     def show_tray_popup(self) -> None:
         if not self._tray_window:
             return
         state_payload = self.tray_get_state()
         inst_count = len(state_payload.get("instances", []))
-        popup_w = 286
-        popup_h = 368 if inst_count == 0 else 390 + min(3, inst_count) * 34
+        popup_w = 290
+        popup_h = 414 if inst_count == 0 else 434 + min(4, inst_count) * 36
 
         def _show() -> None:
             try:
@@ -1251,18 +1290,21 @@ class NovaAPI:
                 from System.Windows.Forms import Cursor, Screen
 
                 self._ensure_tray_popup_chrome()
+                native = getattr(self._tray_window, "native", None)
                 pt = Cursor.Position
                 wa = Screen.FromPoint(pt).WorkingArea
-                x = max(wa.Left + 8, min(pt.X - popup_w + 26, wa.Right - popup_w - 8))
-                y = pt.Y - popup_h - 10
+                scale = float(getattr(native, "DeviceDpi", 96) or 96) / 96.0
+                phys_w = int(round(popup_w * scale))
+                phys_h = int(round(popup_h * scale))
+                x = max(wa.Left + 8, min(pt.X - phys_w + 26, wa.Right - phys_w - 8))
+                y = pt.Y - phys_h - 10
                 if y < wa.Top + 8:
-                    y = min(pt.Y + 10, wa.Bottom - popup_h - 8)
+                    y = min(pt.Y + 10, wa.Bottom - phys_h - 8)
 
-                native = getattr(self._tray_window, "native", None)
                 self._tray_shown_at = time.monotonic()
                 if native is not None:
                     native.TopMost = True
-                    native.Size = Size(popup_w, popup_h)
+                    native.ClientSize = Size(phys_w, phys_h)
                     native.Location = Point(x, y)
                     ctypes.windll.user32.SetForegroundWindow(native.Handle.ToInt32())
                     native.Show()

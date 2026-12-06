@@ -2931,11 +2931,18 @@ async function initApp() {
   document.getElementById("set-animations").onchange = livePreview;
   const langSelEl = document.getElementById("set-language");
   if (langSelEl) {
-    langSelEl.onchange = () => {
-      const val = langSelEl.value;
+    langSelEl.onchange = async () => {
+      const val = langSelEl.value || "auto";
       const eff = (val === "ru" || val === "en") ? val : (state.systemLanguage || "ru");
+      if (!state.settings) state.settings = {};
       state.settings.language = val;
       window.applyI18n?.(eff);
+      requestAnimationFrame(() => _syncAllSegmentedSliders(true));
+      try {
+        const updated = await api().save_settings({ language: val });
+        if (updated) state.settings = updated;
+        showToast(eff === "en" ? "Language saved" : "Язык сохранён", "success");
+      } catch (_) {}
     };
   }
 

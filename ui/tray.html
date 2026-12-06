@@ -18,7 +18,8 @@
     * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
     html, body {
       width: 100%;
-      height: 100%;
+      margin: 0;
+      padding: 0;
       overflow: hidden;
       background: var(--bg-base);
       color: var(--text);
@@ -27,17 +28,19 @@
     }
 
     .tray-shell {
-      height: 100%;
+      width: 100%;
+      min-height: 100vh;
       padding: 10px;
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: 6px;
       background:
         radial-gradient(circle at 12% 0%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 55%),
         radial-gradient(circle at 95% 100%, color-mix(in srgb, var(--accent-2) 18%, transparent), transparent 55%),
         var(--bg-base);
       border: 1px solid rgba(255, 255, 255, 0.1);
     }
+    .tray-shell > * { flex-shrink: 0; }
 
     .tray-header {
       display: flex;
@@ -130,9 +133,10 @@
       display: flex;
       flex-direction: column;
       gap: 4px;
-      max-height: 98px;
+      max-height: 144px;
       overflow-y: auto;
       padding-right: 2px;
+      flex-shrink: 0;
     }
     .instances-mini::-webkit-scrollbar { width: 4px; }
     .instances-mini::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.16); border-radius: 99px; }
@@ -385,9 +389,11 @@
       const lbl = document.getElementById("inst-list-label");
       if (!instances.length) {
         lbl.style.display = "none";
+        listEl.style.display = "none";
         listEl.innerHTML = "";
       } else {
         lbl.style.display = "block";
+        listEl.style.display = "flex";
         listEl.innerHTML = instances.slice(0, 6).map((inst) => `
           <button type="button" class="menu-item" onclick="sendAction('launch', '${escapeHtml(inst.id)}')">
             <span class="menu-item-left">
@@ -398,6 +404,14 @@
           </button>
         `).join("");
       }
+
+      requestAnimationFrame(() => {
+        const shell = document.querySelector(".tray-shell");
+        if (shell) {
+          const contentH = Math.ceil(shell.scrollHeight);
+          window.pywebview?.api?.tray_resize?.(contentH);
+        }
+      });
     };
 
     let _renderedAt = 0;
