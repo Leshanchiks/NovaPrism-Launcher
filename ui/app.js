@@ -37,7 +37,7 @@ const state = {
   activeScreenshot: null,
   lastLaunchInstanceId: "",
   deferHeavyMedia: Boolean(document.getElementById("splash-intro")),
-  appVersion: "1.1.2",
+  appVersion: "1.1.3",
   updateInfo: null,
   updateChecking: false,
   updateDownloading: false,
@@ -1315,6 +1315,7 @@ function renderDetailMods() {
             </div>
           </div>
           <div class="header-actions">
+            <button type="button" class="btn btn-glass btn-sm mod-cfg-btn" title="Настроить параметры мода">⚙ Настроить</button>
             ${m.project_url ? `<button type="button" class="btn btn-glass btn-sm mod-site-btn" title="Открыть страницу мода на сайте">↗ Сайт</button>` : ""}
             <button type="button" class="btn btn-glass btn-sm mod-ver-btn" title="Сменить версию мода">⇄ Версия</button>
             <label class="switch" title="Вкл / Выкл мод">
@@ -1329,11 +1330,12 @@ function renderDetailMods() {
     })
     .join("");
 
-  container.querySelectorAll(".installed-mod-card").forEach((card) => {
+  container.querySelectorAll(".installed-mod-card").forEach((card, cardIdx) => {
     const filename = card.dataset.filename || "";
     let allFiles = [filename];
     try { allFiles = JSON.parse(card.dataset.files || "[]"); } catch (_) {}
     if (!allFiles.length) allFiles = [filename];
+    const cfgBtn = card.querySelector(".mod-cfg-btn");
     const siteBtn = card.querySelector(".mod-site-btn");
     const nameEl = card.querySelector(".im-name.is-clickable");
     const verBtn = card.querySelector(".mod-ver-btn");
@@ -1341,6 +1343,10 @@ function renderDetailMods() {
     const delBtn = card.querySelector(".mod-del-btn");
     const drawer = card.querySelector(".mod-ver-drawer");
 
+    if (cfgBtn) {
+      const grp = items[cardIdx];
+      cfgBtn.onclick = () => window.openModConfigEditor(grp?.primary || { filename });
+    }
     if (siteBtn) siteBtn.onclick = () => window.openModWebsite(card.dataset.url || "");
     if (nameEl) {
       nameEl.onclick = () => {
@@ -1716,7 +1722,8 @@ async function searchMods(resetPage = true) {
         document.getElementById("mod-category-select").value,
         document.getElementById("mod-sort-select").value,
         state.filters.modPage * state.filters.modLimit,
-        state.filters.modLimit
+        state.filters.modLimit,
+        document.getElementById("mod-env-select")?.value || ""
       ),
       refreshTargetInstalledCatalog(),
     ]);
@@ -1764,6 +1771,14 @@ function renderModResults(items) {
       const presetTag = inPreset
         ? `<span class="preset-badge" title="${escapeHtml(activePreset?.name || "")}">★ ${en ? "In preset" : "В пресете"}</span>`
         : "";
+      let envTag = "";
+      if (m.client_side || m.server_side) {
+        const hasC = m.client_side === "required" || m.client_side === "optional";
+        const hasS = m.server_side === "required" || m.server_side === "optional";
+        if (hasC && !hasS) envTag = `<span class="env-pill env-client">Client</span>`;
+        else if (hasS && !hasC) envTag = `<span class="env-pill env-server">Server</span>`;
+        else if (hasC && hasS) envTag = `<span class="env-pill">Client · Server</span>`;
+      }
       const actionBtns = installed
         ? `<button class="btn btn-glass btn-sm" onclick="event.stopPropagation(); window.openModCard(${idx})" title="${en ? "Choose version" : "Выбрать версию"}">${en ? "Version" : "Версия"}</button>
            <button class="btn btn-danger-soft btn-sm" onclick="event.stopPropagation(); window.uninstallModCard(${idx})" title="${en ? "Remove from instance" : "Удалить из сборки"}">${en ? "Delete" : "Удалить"}</button>`
@@ -1778,7 +1793,7 @@ function renderModResults(items) {
       <div class="mod-card-body">
         <div class="mod-card-top">
           <div class="mod-title">${escapeHtml(m.title)}</div>
-          <div class="source-pills-row">${installedTag}${presetTag}${badges}</div>
+          <div class="source-pills-row">${installedTag}${presetTag}${envTag}${badges}</div>
         </div>
         ${m.description ? `<div class="mod-desc">${escapeHtml(m.description)}</div>` : ""}
         <div class="mod-card-foot">
@@ -2425,6 +2440,8 @@ function applySettingsToUI(s) {
   });
   document.getElementById("set-autoupdate-launch").checked = !!s.auto_update_mods_on_launch;
   document.getElementById("set-autobackup-update").checked = s.auto_backup_on_update !== false;
+  const trCfg = document.getElementById("set-translate-mod-cfg");
+  if (trCfg) trCfg.checked = s.translate_mod_configs !== false;
   document.getElementById("set-close-on-launch").checked = !!s.close_on_launch;
   document.getElementById("set-minimize-to-tray").checked = s.minimize_to_tray !== false;
   document.getElementById("set-discord-rpc").checked = s.discord_rpc !== false;
@@ -2432,7 +2449,7 @@ function applySettingsToUI(s) {
   document.getElementById("set-win-w").value = s.window_width || 1280;
   document.getElementById("set-win-h").value = s.window_height || 720;
   const aboutEl = document.getElementById("about-app-title");
-  if (aboutEl) aboutEl.textContent = `NovaPrism Launcher v${state.appVersion || "1.1.2"}`;
+  if (aboutEl) aboutEl.textContent = `NovaPrism Launcher v${state.appVersion || "1.1.3"}`;
   renderNewInstancePresetUI(s.new_instance_preset || {});
 }
 
@@ -2581,6 +2598,7 @@ async function initApp() {
   renderTopUpdateButton();
   bindUpdateUI();
   bindNewInstancePresetUI();
+  bindModConfigUI();
   if (boot.settings?.animations_enabled === false) {
     window.__skipStartupSplash?.();
   }
@@ -2809,7 +2827,7 @@ async function initApp() {
       scheduleModSearch(true);
     };
   });
-  ["mod-type-select", "mod-mc-version", "mod-loader-select", "mod-category-select", "mod-sort-select"].forEach((id) => {
+  ["mod-type-select", "mod-mc-version", "mod-loader-select", "mod-category-select", "mod-env-select", "mod-sort-select"].forEach((id) => {
     document.getElementById(id).onchange = () => {
       if (id === "mod-type-select" && document.getElementById(id).value === "world" && state.filters.modSource === "modrinth") {
         state.filters.modSource = "curseforge";
@@ -3145,6 +3163,7 @@ async function initApp() {
       jvm_args: document.getElementById("set-jvm-args")?.value?.trim() ?? state.settings.jvm_args ?? "",
       auto_update_mods_on_launch: document.getElementById("set-autoupdate-launch").checked,
       auto_backup_on_update: document.getElementById("set-autobackup-update").checked,
+      translate_mod_configs: document.getElementById("set-translate-mod-cfg")?.checked !== false,
       close_on_launch: document.getElementById("set-close-on-launch").checked,
       minimize_to_tray: document.getElementById("set-minimize-to-tray").checked,
       discord_rpc: document.getElementById("set-discord-rpc").checked,
@@ -4595,4 +4614,813 @@ function bindNewInstancePresetUI() {
       showToast(String(e), "error");
     }
   };
+}
+
+// ---- Dynamic Visual Mod Configurator ----
+
+function _updateModConfigStatus() {
+  const el = document.getElementById("mc-cfg-status");
+  if (!el || !state.modConfig) return;
+  const en = _isEn();
+  if (state.modConfig.mode === "raw") {
+    el.textContent = state.modConfig.currentRelPath || "";
+    return;
+  }
+  const n = Object.keys(state.modConfig.dirtyUpdates || {}).length;
+  el.textContent = n > 0
+    ? (en ? `Unsaved changes: ${n}` : `Изменено параметров: ${n}`)
+    : `${state.modConfig.currentRelPath || ""}`;
+}
+
+function _setModConfigFieldValue(field, val) {
+  if (!state.modConfig) return;
+  field.value = val;
+  state.modConfig.dirtyUpdates[field.key_path] = val;
+  _updateModConfigStatus();
+}
+
+function _renderModConfigVisual() {
+  const wrap = document.getElementById("mc-cfg-visual-wrap");
+  if (!wrap || !state.modConfig) return;
+  const parsed = state.modConfig.parsed;
+  const en = _isEn();
+
+  if (!parsed || !state.modConfig.currentRelPath) {
+    wrap.innerHTML = `<div class="empty-state"><h3>${en ? "No config files found for this mod" : "Конфиги для этого мода не найдены"}</h3><p>${en ? "Minecraft mods usually generate their config file on first game launch. If the mod uses a different filename, select it in the File dropdown above." : "Обычно моды создают файл настроек при первом запуске игры. Если конфиг называется иначе — выберите его в списке «Файл» выше."}</p></div>`;
+    return;
+  }
+
+  if (parsed.parse_error && !(parsed.sections || []).length) {
+    wrap.innerHTML = `<div class="empty-state"><h3>${en ? "Could not parse structure automatically" : "Не удалось разобрать структуру"}</h3><p>${escapeHtml(parsed.parse_error)}<br/>${en ? "Switch to Raw mode above to edit as text." : "Переключитесь в режим «Код» сверху для редактирования текстом."}</p></div>`;
+    return;
+  }
+
+  const q = (document.getElementById("mc-cfg-search")?.value || "").trim().toLowerCase();
+  const suggMap = parsed.suggestions || {};
+  const _dlOptions = (kind) => {
+    if (!kind) return [];
+    if (kind === "biome_only") return suggMap.biome || [];
+    if (kind === "biome_tag") return suggMap.biome_tag || [];
+    if (kind === "biome") return [...(suggMap.biome || []), ...(suggMap.biome_tag || [])];
+    return suggMap[kind] || [];
+  };
+  const _pickPlaceholder = (kind) => {
+    const map = {
+      biome: en ? "Pick biome / tag..." : "Выбрать биом / тег...",
+      biome_only: en ? "Pick biome..." : "Выбрать биом...",
+      biome_tag: en ? "Pick biome tag..." : "Выбрать тег биома...",
+      dimension: en ? "Pick dimension..." : "Выбрать измерение...",
+      entity: en ? "Pick entity..." : "Выбрать моба...",
+      effect: en ? "Pick effect..." : "Выбрать эффект...",
+      enchantment: en ? "Pick enchantment..." : "Выбрать чары...",
+      block: en ? "Pick block..." : "Выбрать блок...",
+      item: en ? "Pick item..." : "Выбрать предмет...",
+    };
+    return map[kind] || (en ? "Pick from list..." : "Выбрать из списка...");
+  };
+  const dlHtml = ["biome", "biome_only", "biome_tag", "dimension", "entity", "effect", "enchantment", "block", "item"]
+    .map((k) => {
+      const opts = _dlOptions(k);
+      if (!opts.length) return "";
+      return `<datalist id="mc-dl-${k}">${opts.map((v) => `<option value="${escapeHtml(v)}"></option>`).join("")}</datalist>`;
+    })
+    .join("");
+
+  const sections = (parsed.sections || [])
+    .map((sec) => {
+      const fields = (sec.fields || []).filter((f) => {
+        if (!q) return true;
+        return (
+          (f.label || "").toLowerCase().includes(q) ||
+          (f.orig_label || "").toLowerCase().includes(q) ||
+          (f.key_path || "").toLowerCase().includes(q) ||
+          (f.comment || "").toLowerCase().includes(q) ||
+          (f.orig_comment || "").toLowerCase().includes(q) ||
+          (sec.name || "").toLowerCase().includes(q) ||
+          (sec.orig_name || "").toLowerCase().includes(q)
+        );
+      });
+      return { name: sec.name, fields };
+    })
+    .filter((s) => s.fields.length > 0);
+
+  if (!sections.length) {
+    wrap.innerHTML = `<div class="empty-state"><h3>${en ? "No matching settings" : "Ничего не найдено"}</h3><p>${q ? (en ? "Try clearing the search box." : "Попробуйте изменить поисковый запрос.") : (en ? "This config file has no parameters." : "В этом файле пока нет параметров.")}</p></div>`;
+    return;
+  }
+
+  const fieldIndex = [];
+  wrap.innerHTML = dlHtml + sections
+    .map((sec) => {
+      const rows = sec.fields
+        .map((f) => {
+          const idx = fieldIndex.length;
+          fieldIndex.push(f);
+          const isList = f.type === "list" || f.type === "biome_rules" || f.type === "object_list";
+          const curVal = Object.prototype.hasOwnProperty.call(state.modConfig.dirtyUpdates, f.key_path)
+            ? state.modConfig.dirtyUpdates[f.key_path]
+            : f.value;
+
+          const rangeBadge =
+            (f.type === "int" || f.type === "float") && f.min != null && f.max != null
+              ? `<span class="mc-cfg-range-tag">${f.min} .. ${f.max}</span>`
+              : "";
+
+          let ctrlHtml = "";
+          if (f.type === "bool") {
+            ctrlHtml = `
+              <label class="switch">
+                <input type="checkbox" class="mc-cfg-bool" data-fidx="${idx}" ${curVal ? "checked" : ""} />
+                <span class="slider"></span>
+              </label>`;
+          } else if (f.type === "int" || f.type === "float") {
+            const step = f.step || (f.type === "float" ? 0.05 : 1);
+            if (f.has_slider && f.min != null && f.max != null) {
+              const clamped = Math.max(Number(f.min), Math.min(Number(f.max), Number(curVal) || 0));
+              ctrlHtml = `
+                <div class="mc-cfg-slider-wrap">
+                  <input type="range" class="mc-cfg-slider" data-fidx="${idx}" min="${f.min}" max="${f.max}" step="${step}" value="${clamped}" />
+                  <input type="number" class="mc-cfg-num" data-fidx="${idx}" step="${f.type === "float" ? "any" : "1"}" value="${curVal}" />
+                </div>`;
+            } else {
+              ctrlHtml = `
+                <input type="number" class="mc-cfg-num" data-fidx="${idx}" step="${f.type === "float" ? "any" : "1"}" value="${curVal}" />`;
+            }
+          } else if (f.type === "enum" && Array.isArray(f.options)) {
+            const totalLen = f.options.join("").length;
+            if (f.options.length <= 4 && totalLen <= 34) {
+              ctrlHtml = `<div class="filter-chips mc-cfg-enum-pills" data-fidx="${idx}">${f.options
+                .map((opt) => `<button type="button" class="chip-btn ${String(curVal) === String(opt) ? "active" : ""}" data-opt="${escapeHtml(opt)}">${escapeHtml(opt)}</button>`)
+                .join("")}</div>`;
+            } else {
+              ctrlHtml = `<select class="mc-cfg-select" data-fidx="${idx}">${f.options
+                .map((opt) => `<option value="${escapeHtml(opt)}" ${String(curVal) === String(opt) ? "selected" : ""}>${escapeHtml(opt)}</option>`)
+                .join("")}</select>`;
+            }
+          } else if (f.type === "color") {
+            const normHex = String(curVal || "#ffffff").startsWith("0x")
+              ? "#" + String(curVal).slice(2, 8)
+              : String(curVal || "#ffffff").slice(0, 7);
+            ctrlHtml = `
+              <div class="mc-cfg-color-wrap">
+                <input type="color" class="mc-cfg-color-picker" data-fidx="${idx}" value="${escapeHtml(normHex)}" />
+                <input type="text" class="mc-cfg-num" style="width:94px !important" data-fidx="${idx}" value="${escapeHtml(curVal)}" />
+              </div>`;
+          } else if (f.type === "biome_rules") {
+            const groups = Array.isArray(curVal) ? curVal : [];
+            const kind = f.suggest_kind || "biome";
+            ctrlHtml = `
+              <div class="mc-rule-groups" data-fidx="${idx}">
+                ${groups
+                  .map((grp, gi) => {
+                    const rules = Array.isArray(grp) ? grp : [];
+                    const rulesHtml = rules
+                      .map((r, ri) => {
+                        const rtype = String(r.type || "REGISTRY_NAME");
+                        const isNeg = !!r.negate;
+                        const dlKey = rtype === "BIOME_TAG" ? "biome_tag" : kind === "biome" ? "biome_only" : kind;
+                        const pickOpts = _dlOptions(dlKey);
+                        return `
+                          <div class="mc-rule-row" data-gi="${gi}" data-ri="${ri}">
+                            <button type="button" class="mc-rule-neg-btn ${isNeg ? "is-neg" : "is-pos"}" title="${isNeg ? (en ? "Click to include" : "Исключить (кликните чтобы включить)") : (en ? "Click to exclude" : "Включить (кликните чтобы исключить)")}">${isNeg ? (en ? "− Exclude" : "− Исключает") : (en ? "+ Include" : "+ Включает")}</button>
+                            <select class="mc-rule-type-sel">
+                              <option value="BIOME_TAG" ${rtype === "BIOME_TAG" ? "selected" : ""}>${en ? "Biome Tag" : "Тег биома"}</option>
+                              <option value="REGISTRY_NAME" ${rtype === "REGISTRY_NAME" ? "selected" : ""}>${en ? "Biome ID" : "Биом (ID)"}</option>
+                              <option value="BIOME_DICT" ${rtype === "BIOME_DICT" ? "selected" : ""}>${en ? "Biome Dict" : "Словарь"}</option>
+                            </select>
+                            <input type="text" class="mc-rule-val-inp" list="mc-dl-${dlKey}" value="${escapeHtml(r.value || "")}" placeholder="minecraft:plains" />
+                            ${
+                              pickOpts.length
+                                ? `<select class="mc-rule-pick-sel"><option value="">${escapeHtml(_pickPlaceholder(dlKey))}</option>${pickOpts
+                                    .map((opt) => `<option value="${escapeHtml(opt)}" ${opt === r.value ? "selected" : ""}>${escapeHtml(opt)}</option>`)
+                                    .join("")}</select>`
+                                : ""
+                            }
+                            <button type="button" class="btn btn-glass btn-sm mc-rule-del" title="${en ? "Remove condition" : "Удалить условие"}">✕</button>
+                          </div>`;
+                      })
+                      .join("");
+                    return `
+                      <div class="mc-rule-group" data-gi="${gi}">
+                        <div class="mc-rule-group-head">
+                          <span>${en ? `Spawn Rule #${gi + 1}` : `Правило #${gi + 1}`}</span>
+                          <button type="button" class="btn btn-glass btn-sm mc-rule-grp-del" data-gi="${gi}" title="${en ? "Delete rule group" : "Удалить группу"}">✕</button>
+                        </div>
+                        ${rulesHtml}
+                        <div class="mc-rule-group-foot">
+                          <button type="button" class="btn btn-glass btn-sm mc-rule-add" data-gi="${gi}">+ ${en ? "Add condition" : "Добавить условие"}</button>
+                        </div>
+                      </div>`;
+                  })
+                  .join("")}
+                <div>
+                  <button type="button" class="btn btn-glass btn-sm mc-rule-grp-add">+ ${en ? "Add rule group" : "Добавить правило (ИЛИ)"}</button>
+                </div>
+              </div>`;
+          } else if (f.type === "object_list") {
+            const objs = Array.isArray(curVal) ? curVal : [];
+            const kind = f.suggest_kind || "";
+            ctrlHtml = `
+              <div class="mc-rule-groups mc-obj-list" data-fidx="${idx}">
+                ${objs
+                  .map((obj, oi) => {
+                    const cells = Object.entries(obj || {})
+                      .map(([ok, ov]) => {
+                        if (typeof ov === "boolean") {
+                          return `<div class="mc-obj-cell"><label>${escapeHtml(_humanizeCfgKey(ok))}</label><label class="switch"><input type="checkbox" class="mc-obj-inp" data-oi="${oi}" data-ok="${escapeHtml(ok)}" data-otype="bool" ${ov ? "checked" : ""} /><span class="slider"></span></label></div>`;
+                        }
+                        if (typeof ov === "number") {
+                          return `<div class="mc-obj-cell"><label>${escapeHtml(_humanizeCfgKey(ok))}</label><input type="number" step="any" class="mc-obj-inp" data-oi="${oi}" data-ok="${escapeHtml(ok)}" data-otype="number" value="${ov}" /></div>`;
+                        }
+                        const dlAttr = kind ? `list="mc-dl-${kind}"` : "";
+                        return `<div class="mc-obj-cell"><label>${escapeHtml(_humanizeCfgKey(ok))}</label><input type="text" class="mc-obj-inp" data-oi="${oi}" data-ok="${escapeHtml(ok)}" data-otype="text" ${dlAttr} value="${escapeHtml(ov ?? "")}" /></div>`;
+                      })
+                      .join("");
+                    return `
+                      <div class="mc-obj-card" data-oi="${oi}">
+                        <div class="mc-obj-card-head">
+                          <span>#${oi + 1}</span>
+                          <button type="button" class="btn btn-glass btn-sm mc-obj-del" data-oi="${oi}">✕</button>
+                        </div>
+                        <div class="mc-obj-grid">${cells}</div>
+                      </div>`;
+                  })
+                  .join("")}
+                <div>
+                  <button type="button" class="btn btn-glass btn-sm mc-obj-add">+ ${en ? "Add entry" : "Добавить запись"}</button>
+                </div>
+              </div>`;
+          } else if (f.type === "list") {
+            const listItems = Array.isArray(curVal) ? curVal : [];
+            const kind = f.suggest_kind || "";
+            const pickOpts = _dlOptions(kind);
+            const dlAttr = pickOpts.length ? `list="mc-dl-${kind}"` : "";
+            ctrlHtml = `
+              <div class="mc-cfg-tags" data-fidx="${idx}">
+                ${listItems
+                  .map(
+                    (item, ti) =>
+                      `<span class="mc-cfg-tag"><span>${escapeHtml(item)}</span><button type="button" class="mc-cfg-tag-del" data-tidx="${ti}" title="Удалить">✕</button></span>`
+                  )
+                  .join("")}
+              </div>
+              <div class="mc-cfg-tag-add" data-fidx="${idx}">
+                ${
+                  pickOpts.length
+                    ? `<select class="mc-cfg-quick-pick"><option value="">${escapeHtml(_pickPlaceholder(kind))}</option>${pickOpts
+                        .map((opt) => `<option value="${escapeHtml(opt)}">${escapeHtml(opt)}</option>`)
+                        .join("")}</select>`
+                    : ""
+                }
+                <input type="text" class="mc-cfg-tag-inp" ${dlAttr} placeholder="${en ? "Add value..." : "Добавить значение..."}" />
+                <button type="button" class="btn btn-glass btn-sm mc-cfg-tag-add-btn">+</button>
+              </div>`;
+          } else {
+            const kind = f.suggest_kind || "";
+            const pickOpts = _dlOptions(kind);
+            const dlAttr = pickOpts.length ? `list="mc-dl-${kind}"` : "";
+            ctrlHtml = `<input type="text" class="mc-cfg-text" ${dlAttr} data-fidx="${idx}" value="${escapeHtml(curVal ?? "")}" />`;
+          }
+
+          return `
+            <div class="mc-cfg-row ${isList ? "mc-cfg-row-col" : ""}">
+              <div class="mc-cfg-info">
+                <div class="mc-cfg-label" title="${escapeHtml(f.orig_label || f.raw_key || "")}">
+                  <span>${escapeHtml(f.label)}</span>
+                  ${rangeBadge}
+                </div>
+                ${f.comment ? `<div class="mc-cfg-desc">${escapeHtml(f.comment)}</div>` : ""}
+              </div>
+              ${isList ? ctrlHtml : `<div class="mc-cfg-ctrl">${ctrlHtml}</div>`}
+            </div>`;
+        })
+        .join("");
+
+      return `
+        <div class="mc-cfg-section">
+          <div class="mc-cfg-sec-head">
+            <span>${escapeHtml(sec.name)}</span>
+            <span class="muted" style="font-size:11px;font-weight:500">${sec.fields.length}</span>
+          </div>
+          ${rows}
+        </div>`;
+    })
+    .join("");
+
+  // Bind controls
+  wrap.querySelectorAll(".mc-cfg-bool").forEach((inp) => {
+    const f = fieldIndex[Number(inp.dataset.fidx)];
+    inp.onchange = () => _setModConfigFieldValue(f, !!inp.checked);
+  });
+
+  wrap.querySelectorAll(".mc-cfg-slider").forEach((rng) => {
+    const fidx = Number(rng.dataset.fidx);
+    const f = fieldIndex[fidx];
+    const numEl = wrap.querySelector(`.mc-cfg-num[data-fidx="${fidx}"]`);
+    rng.oninput = () => {
+      const v = f.type === "int" ? Math.round(Number(rng.value)) : Number(rng.value);
+      if (numEl) numEl.value = String(v);
+      _syncRangeFill(rng);
+      _setModConfigFieldValue(f, v);
+    };
+    _syncRangeFill(rng);
+  });
+
+  wrap.querySelectorAll(".mc-cfg-num").forEach((numEl) => {
+    const fidx = Number(numEl.dataset.fidx);
+    const f = fieldIndex[fidx];
+    if (f.type === "color") {
+      const pick = wrap.querySelector(`.mc-cfg-color-picker[data-fidx="${fidx}"]`);
+      numEl.oninput = () => {
+        const val = numEl.value.trim();
+        if (pick && /^#[0-9a-fA-F]{6}$/.test(val)) pick.value = val;
+        _setModConfigFieldValue(f, val);
+      };
+      return;
+    }
+    const rng = wrap.querySelector(`.mc-cfg-slider[data-fidx="${fidx}"]`);
+    numEl.oninput = () => {
+      const raw = numEl.value.trim();
+      if (raw === "" || raw === "-") return;
+      const v = f.type === "int" ? parseInt(raw, 10) : parseFloat(raw);
+      if (!Number.isFinite(v)) return;
+      if (rng) {
+        const clamped = Math.max(Number(rng.min), Math.min(Number(rng.max), v));
+        rng.value = String(clamped);
+        _syncRangeFill(rng);
+      }
+      _setModConfigFieldValue(f, v);
+    };
+  });
+
+  wrap.querySelectorAll(".mc-cfg-color-picker").forEach((pick) => {
+    const fidx = Number(pick.dataset.fidx);
+    const f = fieldIndex[fidx];
+    const txtEl = wrap.querySelector(`.mc-cfg-num[data-fidx="${fidx}"]`);
+    pick.oninput = () => {
+      const hex = pick.value;
+      const outVal = String(f.value || "").startsWith("0x") ? "0x" + hex.slice(1) : hex;
+      if (txtEl) txtEl.value = outVal;
+      _setModConfigFieldValue(f, outVal);
+    };
+  });
+
+  wrap.querySelectorAll(".mc-cfg-enum-pills").forEach((box) => {
+    const f = fieldIndex[Number(box.dataset.fidx)];
+    box.querySelectorAll(".chip-btn").forEach((btn) => {
+      btn.onclick = () => {
+        box.querySelectorAll(".chip-btn").forEach((x) => x.classList.remove("active"));
+        btn.classList.add("active");
+        _setModConfigFieldValue(f, btn.dataset.opt || "");
+      };
+    });
+  });
+
+  wrap.querySelectorAll(".mc-cfg-select").forEach((sel) => {
+    const f = fieldIndex[Number(sel.dataset.fidx)];
+    sel.onchange = () => _setModConfigFieldValue(f, sel.value);
+  });
+
+  wrap.querySelectorAll(".mc-cfg-text").forEach((inp) => {
+    const f = fieldIndex[Number(inp.dataset.fidx)];
+    inp.oninput = () => _setModConfigFieldValue(f, inp.value);
+  });
+
+  wrap.querySelectorAll(".mc-cfg-tags").forEach((tagsBox) => {
+    const f = fieldIndex[Number(tagsBox.dataset.fidx)];
+    tagsBox.querySelectorAll(".mc-cfg-tag-del").forEach((del) => {
+      del.onclick = () => {
+        const cur = Array.isArray(state.modConfig.dirtyUpdates[f.key_path])
+          ? [...state.modConfig.dirtyUpdates[f.key_path]]
+          : [...(f.value || [])];
+        cur.splice(Number(del.dataset.tidx), 1);
+        _setModConfigFieldValue(f, cur);
+        _renderModConfigVisual();
+      };
+    });
+  });
+
+  wrap.querySelectorAll(".mc-cfg-tag-add").forEach((addBox) => {
+    const f = fieldIndex[Number(addBox.dataset.fidx)];
+    const inp = addBox.querySelector(".mc-cfg-tag-inp");
+    const btn = addBox.querySelector(".mc-cfg-tag-add-btn");
+    const pick = addBox.querySelector(".mc-cfg-quick-pick");
+    const commitAdd = (explicitVal = null) => {
+      const val = String(explicitVal != null ? explicitVal : inp.value).trim();
+      if (!val) return;
+      const cur = Array.isArray(state.modConfig.dirtyUpdates[f.key_path])
+        ? [...state.modConfig.dirtyUpdates[f.key_path]]
+        : [...(f.value || [])];
+      if (!cur.includes(val)) cur.push(val);
+      _setModConfigFieldValue(f, cur);
+      _renderModConfigVisual();
+    };
+    if (pick) {
+      pick.onchange = () => {
+        if (!pick.value) return;
+        commitAdd(pick.value);
+      };
+    }
+    if (btn) btn.onclick = () => commitAdd();
+    if (inp) {
+      inp.onkeydown = (ev) => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          commitAdd();
+        }
+      };
+    }
+  });
+
+  // Bind Biome / Rule-Group builders
+  wrap.querySelectorAll(".mc-rule-groups:not(.mc-obj-list)").forEach((box) => {
+    const f = fieldIndex[Number(box.dataset.fidx)];
+    const cloneGroups = () => {
+      const src = Array.isArray(state.modConfig.dirtyUpdates[f.key_path])
+        ? state.modConfig.dirtyUpdates[f.key_path]
+        : f.value || [];
+      return src.map((g) => (Array.isArray(g) ? g.map((r) => ({ ...r })) : []));
+    };
+
+    box.querySelectorAll(".mc-rule-row").forEach((row) => {
+      const gi = Number(row.dataset.gi);
+      const ri = Number(row.dataset.ri);
+      const negBtn = row.querySelector(".mc-rule-neg-btn");
+      const typeSel = row.querySelector(".mc-rule-type-sel");
+      const valInp = row.querySelector(".mc-rule-val-inp");
+      const pickSel = row.querySelector(".mc-rule-pick-sel");
+      const delBtn = row.querySelector(".mc-rule-del");
+
+      if (negBtn) {
+        negBtn.onclick = () => {
+          const next = cloneGroups();
+          next[gi][ri].negate = !next[gi][ri].negate;
+          _setModConfigFieldValue(f, next);
+          _renderModConfigVisual();
+        };
+      }
+      if (typeSel) {
+        typeSel.onchange = () => {
+          const next = cloneGroups();
+          next[gi][ri].type = typeSel.value;
+          _setModConfigFieldValue(f, next);
+          _renderModConfigVisual();
+        };
+      }
+      if (valInp) {
+        valInp.oninput = () => {
+          const next = cloneGroups();
+          next[gi][ri].value = valInp.value.trim();
+          _setModConfigFieldValue(f, next);
+        };
+      }
+      if (pickSel) {
+        pickSel.onchange = () => {
+          if (!pickSel.value) return;
+          const next = cloneGroups();
+          next[gi][ri].value = pickSel.value;
+          if (valInp) valInp.value = pickSel.value;
+          _setModConfigFieldValue(f, next);
+        };
+      }
+      if (delBtn) {
+        delBtn.onclick = () => {
+          const next = cloneGroups();
+          next[gi].splice(ri, 1);
+          if (!next[gi].length) next.splice(gi, 1);
+          _setModConfigFieldValue(f, next);
+          _renderModConfigVisual();
+        };
+      }
+    });
+
+    box.querySelectorAll(".mc-rule-add").forEach((btn) => {
+      btn.onclick = () => {
+        const gi = Number(btn.dataset.gi);
+        const next = cloneGroups();
+        const defVal = _dlOptions(f.suggest_kind === "biome" ? "biome_only" : f.suggest_kind)[0] || "minecraft:plains";
+        next[gi].push({ type: "REGISTRY_NAME", negate: false, value: defVal });
+        _setModConfigFieldValue(f, next);
+        _renderModConfigVisual();
+      };
+    });
+
+    box.querySelectorAll(".mc-rule-grp-del").forEach((btn) => {
+      btn.onclick = () => {
+        const gi = Number(btn.dataset.gi);
+        const next = cloneGroups();
+        next.splice(gi, 1);
+        _setModConfigFieldValue(f, next);
+        _renderModConfigVisual();
+      };
+    });
+
+    const addGrpBtn = box.querySelector(".mc-rule-grp-add");
+    if (addGrpBtn) {
+      addGrpBtn.onclick = () => {
+        const next = cloneGroups();
+        const defVal = _dlOptions(f.suggest_kind === "biome" ? "biome_only" : f.suggest_kind)[0] || "minecraft:plains";
+        next.push([{ type: "REGISTRY_NAME", negate: false, value: defVal }]);
+        _setModConfigFieldValue(f, next);
+        _renderModConfigVisual();
+      };
+    }
+  });
+
+  // Bind Generic Structured Object Lists
+  wrap.querySelectorAll(".mc-obj-list").forEach((box) => {
+    const f = fieldIndex[Number(box.dataset.fidx)];
+    const cloneObjs = () => {
+      const src = Array.isArray(state.modConfig.dirtyUpdates[f.key_path])
+        ? state.modConfig.dirtyUpdates[f.key_path]
+        : f.value || [];
+      return src.map((o) => ({ ...o }));
+    };
+
+    box.querySelectorAll(".mc-obj-inp").forEach((inp) => {
+      const oi = Number(inp.dataset.oi);
+      const ok = inp.dataset.ok;
+      const otype = inp.dataset.otype;
+      const handler = () => {
+        const next = cloneObjs();
+        if (otype === "bool") next[oi][ok] = !!inp.checked;
+        else if (otype === "number") {
+          const n = parseFloat(inp.value);
+          if (Number.isFinite(n)) next[oi][ok] = n;
+        } else {
+          next[oi][ok] = inp.value;
+        }
+        _setModConfigFieldValue(f, next);
+      };
+      if (otype === "bool") inp.onchange = handler;
+      else inp.oninput = handler;
+    });
+
+    box.querySelectorAll(".mc-obj-del").forEach((btn) => {
+      btn.onclick = () => {
+        const next = cloneObjs();
+        next.splice(Number(btn.dataset.oi), 1);
+        _setModConfigFieldValue(f, next);
+        _renderModConfigVisual();
+      };
+    });
+
+    const addObjBtn = box.querySelector(".mc-obj-add");
+    if (addObjBtn) {
+      addObjBtn.onclick = () => {
+        const next = cloneObjs();
+        const template = next[0] ? { ...next[0] } : { value: "" };
+        for (const k of Object.keys(template)) {
+          if (typeof template[k] === "boolean") template[k] = false;
+          else if (typeof template[k] === "number") template[k] = 0;
+          else template[k] = "";
+        }
+        next.push(template);
+        _setModConfigFieldValue(f, next);
+        _renderModConfigVisual();
+      };
+    }
+  });
+}
+
+function _humanizeCfgKey(k) {
+  return String(k || "")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .replace(/^./, (c) => c.toUpperCase());
+}
+
+async function _loadModConfigFile(relPath) {
+  if (!state.modConfig) return;
+  state.modConfig.currentRelPath = relPath;
+  state.modConfig.dirtyUpdates = {};
+  const wrap = document.getElementById("mc-cfg-visual-wrap");
+  const rawEl = document.getElementById("mc-cfg-raw-editor");
+  if (!relPath) {
+    state.modConfig.parsed = null;
+    if (rawEl) rawEl.value = "";
+    _renderModConfigVisual();
+    _updateModConfigStatus();
+    return;
+  }
+  if (wrap) wrap.innerHTML = `<div class="empty-state"><h3>Загрузка настроек...</h3></div>`;
+  try {
+    const parsed = await api().read_mod_config(state.modConfig.instanceId, relPath);
+    state.modConfig.parsed = parsed;
+    if (rawEl) rawEl.value = parsed.raw_text || "";
+    _renderModConfigVisual();
+    _updateModConfigStatus();
+  } catch (e) {
+    if (wrap) wrap.innerHTML = `<div class="empty-state"><h3>Ошибка чтения</h3><p>${escapeHtml(e)}</p></div>`;
+  }
+}
+
+function _renderModConfigFileMenu(matched, others, activePath, modIconFallback) {
+  const btn = document.getElementById("btn-mc-cfg-file");
+  const menu = document.getElementById("menu-mc-cfg-file");
+  const sel = document.getElementById("mc-cfg-file-select");
+  if (!btn || !menu || !sel) return;
+
+  const chevron = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="width:13px;height:13px;opacity:0.7;flex-shrink:0"><polyline points="6 9 12 15 18 9"/></svg>`;
+  const allEntries = [...matched, ...others];
+  const cur = allEntries.find((c) => c.rel_path === activePath) || null;
+  const fallbackIcon = modIconFallback || "assets/novaprism.svg";
+
+  if (!cur) {
+    btn.innerHTML = `<span class="mc-cfg-rich-btn-left"><img class="mc-cfg-opt-icon" style="width:22px;height:22px;border-radius:6px" src="${escapeHtml(fallbackIcon)}" onerror="this.src='assets/novaprism.svg'" /><span>Файлы мода не найдены</span></span>${chevron}`;
+  } else {
+    const icon = cur.icon_url || fallbackIcon;
+    btn.innerHTML = `<span class="mc-cfg-rich-btn-left"><img class="mc-cfg-opt-icon" style="width:22px;height:22px;border-radius:6px" src="${escapeHtml(icon)}" onerror="this.src='assets/novaprism.svg'" /><span>${escapeHtml(cur.pretty_title || cur.display_name)}</span></span>${chevron}`;
+  }
+
+  const renderOpts = (filterText = "") => {
+    const q = filterText.trim().toLowerCase();
+    const filterFn = (c) =>
+      !q ||
+      (c.pretty_title || "").toLowerCase().includes(q) ||
+      (c.pretty_sub || "").toLowerCase().includes(q) ||
+      (c.display_name || "").toLowerCase().includes(q);
+
+    const mFiltered = matched.filter(filterFn);
+    const oFiltered = others.filter(filterFn);
+    let html = "";
+    const optHtml = (c) => {
+      const icon = c.icon_url || fallbackIcon;
+      return `
+        <button type="button" class="rich-select-opt ${c.rel_path === activePath ? "active" : ""}" data-path="${escapeHtml(c.rel_path)}">
+          <img class="mc-cfg-opt-icon" src="${escapeHtml(icon)}" alt="" onerror="this.src='assets/novaprism.svg'" />
+          <span class="rich-select-opt-meta">
+            <span class="rich-select-opt-title">${escapeHtml(c.pretty_title || c.display_name)}</span>
+            <span class="rich-select-opt-sub">${escapeHtml(c.pretty_sub || c.display_name)}</span>
+          </span>
+        </button>`;
+    };
+    if (mFiltered.length) {
+      html += `<div class="mc-cfg-menu-group">Файлы этого мода (${mFiltered.length})</div>${mFiltered.map(optHtml).join("")}`;
+    }
+    if (oFiltered.length) {
+      html += `<div class="mc-cfg-menu-group">Другие моды сборки (${oFiltered.length})</div>${oFiltered.map(optHtml).join("")}`;
+    }
+    if (!html) {
+      html = `<div class="muted" style="padding:10px;text-align:center">Ничего не найдено</div>`;
+    }
+    return html;
+  };
+
+  const totalCount = matched.length + others.length;
+  menu.innerHTML =
+    (totalCount > 8
+      ? `<div class="mc-cfg-menu-search"><input type="text" id="mc-cfg-file-filter" placeholder="Поиск файла..." /></div>`
+      : "") + `<div id="mc-cfg-file-opts">${renderOpts("")}</div>`;
+
+  const bindOptClicks = () => {
+    menu.querySelectorAll(".rich-select-opt[data-path]").forEach((opt) => {
+      opt.onclick = async (e) => {
+        e.stopPropagation();
+        const nextPath = opt.dataset.path || "";
+        sel.value = nextPath;
+        menu.classList.add("hidden");
+        _renderModConfigFileMenu(matched, others, nextPath, modIconFallback);
+        await _loadModConfigFile(nextPath);
+      };
+    });
+  };
+  bindOptClicks();
+
+  const searchBox = document.getElementById("mc-cfg-file-filter");
+  if (searchBox) {
+    searchBox.onclick = (e) => e.stopPropagation();
+    searchBox.oninput = () => {
+      const box = document.getElementById("mc-cfg-file-opts");
+      if (box) box.innerHTML = renderOpts(searchBox.value);
+      bindOptClicks();
+    };
+  }
+
+  btn.onclick = (e) => {
+    e.stopPropagation();
+    const wasHidden = menu.classList.contains("hidden");
+    document.querySelectorAll(".rich-select-menu").forEach((m) => m.classList.add("hidden"));
+    if (wasHidden) {
+      menu.classList.remove("hidden");
+      if (searchBox) {
+        searchBox.value = "";
+        const box = document.getElementById("mc-cfg-file-opts");
+        if (box) box.innerHTML = renderOpts("");
+        bindOptClicks();
+        setTimeout(() => searchBox.focus(), 30);
+      }
+    }
+  };
+}
+
+window.openModConfigEditor = async (modObj) => {
+  const instId = state.detailInstanceId;
+  if (!instId || !modObj) return;
+  const modName = modObj.project_name || modObj.filename || "Mod";
+  document.getElementById("mc-cfg-icon").src = modObj.icon_url || "assets/novaprism.svg";
+  document.getElementById("mc-cfg-title").textContent = modName;
+  document.getElementById("mc-cfg-subtitle").textContent = modObj.filename || "";
+  document.getElementById("mc-cfg-search").value = "";
+
+  state.modConfig = {
+    instanceId: instId,
+    mod: modObj,
+    files: null,
+    currentRelPath: "",
+    parsed: null,
+    dirtyUpdates: {},
+    mode: "visual",
+  };
+  document.querySelectorAll("#mc-cfg-mode-seg .seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.val === "visual"));
+  document.getElementById("mc-cfg-visual-wrap").classList.remove("hidden");
+  document.getElementById("mc-cfg-raw-wrap").classList.add("hidden");
+
+  openModal("modal-mod-config");
+  requestAnimationFrame(() => _syncSegmentedSlider(document.getElementById("mc-cfg-mode-seg"), true));
+
+  try {
+    const res = await api().find_mod_configs(instId, modObj.filename || "", modObj.project_name || "", modObj.slug || "");
+    state.modConfig.files = res;
+    const matched = res.matched || [];
+    const allCfgs = res.all_configs || [];
+    const matchedSet = new Set(matched.map((x) => x.rel_path));
+    const others = allCfgs.filter((x) => !matchedSet.has(x.rel_path));
+
+    const sel = document.getElementById("mc-cfg-file-select");
+    sel.innerHTML = [...matched, ...others]
+      .map((c) => `<option value="${escapeHtml(c.rel_path)}">${escapeHtml(c.pretty_title || c.display_name)}</option>`)
+      .join("");
+    const initialPath = matched[0]?.rel_path || "";
+    sel.value = initialPath;
+    _renderModConfigFileMenu(matched, others, initialPath, modObj.icon_url || "");
+    await _loadModConfigFile(initialPath);
+  } catch (e) {
+    document.getElementById("mc-cfg-visual-wrap").innerHTML = `<div class="empty-state"><h3>Ошибка поиска конфигов</h3><p>${escapeHtml(e)}</p></div>`;
+  }
+};
+
+function bindModConfigUI() {
+  const fileSel = document.getElementById("mc-cfg-file-select");
+  if (fileSel) {
+    fileSel.onchange = () => _loadModConfigFile(fileSel.value);
+  }
+  const searchInp = document.getElementById("mc-cfg-search");
+  if (searchInp) {
+    searchInp.oninput = () => _renderModConfigVisual();
+  }
+  document.querySelectorAll("#mc-cfg-mode-seg .seg-btn").forEach((b) => {
+    b.onclick = () => {
+      document.querySelectorAll("#mc-cfg-mode-seg .seg-btn").forEach((x) => x.classList.remove("active"));
+      b.classList.add("active");
+      _syncSegmentedSlider(document.getElementById("mc-cfg-mode-seg"), false);
+      const mode = b.dataset.val;
+      if (state.modConfig) state.modConfig.mode = mode;
+      document.getElementById("mc-cfg-visual-wrap").classList.toggle("hidden", mode !== "visual");
+      document.getElementById("mc-cfg-raw-wrap").classList.toggle("hidden", mode !== "raw");
+      document.getElementById("mc-cfg-search").disabled = mode !== "visual";
+      _updateModConfigStatus();
+    };
+  });
+  const openBtn = document.getElementById("btn-mc-cfg-open");
+  if (openBtn) {
+    openBtn.onclick = () => {
+      if (state.modConfig?.currentRelPath) {
+        api().open_mod_config_file(state.modConfig.instanceId, state.modConfig.currentRelPath);
+      }
+    };
+  }
+  const reloadBtn = document.getElementById("btn-mc-cfg-reload");
+  if (reloadBtn) {
+    reloadBtn.onclick = () => {
+      if (state.modConfig?.currentRelPath) _loadModConfigFile(state.modConfig.currentRelPath);
+    };
+  }
+  const saveBtn = document.getElementById("btn-mc-cfg-save");
+  if (saveBtn) {
+    saveBtn.onclick = async () => {
+      const mc = state.modConfig;
+      if (!mc || !mc.currentRelPath) return;
+      saveBtn.disabled = true;
+      try {
+        let saved;
+        if (mc.mode === "raw") {
+          const rawTxt = document.getElementById("mc-cfg-raw-editor").value;
+          saved = await api().save_mod_config(mc.instanceId, mc.currentRelPath, null, rawTxt);
+        } else {
+          saved = await api().save_mod_config(mc.instanceId, mc.currentRelPath, mc.dirtyUpdates || {}, null);
+        }
+        mc.parsed = saved;
+        mc.dirtyUpdates = {};
+        document.getElementById("mc-cfg-raw-editor").value = saved.raw_text || "";
+        _renderModConfigVisual();
+        _updateModConfigStatus();
+        showToast(_isEn() ? "Configuration saved" : "Настройки мода сохранены", "success");
+      } catch (e) {
+        showToast(String(e), "error");
+      } finally {
+        saveBtn.disabled = false;
+      }
+    };
+  }
 }

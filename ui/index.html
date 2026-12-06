@@ -285,6 +285,15 @@
               </div>
 
               <div class="filter-group">
+                <label>Среда</label>
+                <select id="mod-env-select">
+                  <option value="">Любая</option>
+                  <option value="client">Client</option>
+                  <option value="server">Server</option>
+                </select>
+              </div>
+
+              <div class="filter-group">
                 <label>Сортировка</label>
                 <select id="mod-sort-select">
                   <option value="downloads">По скачиваниям</option>
@@ -854,6 +863,16 @@
               </div>
               <div class="setting-row">
                 <div>
+                  <div class="setting-title">Автоперевод параметров модов на русский</div>
+                  <div class="setting-desc">Автоматически переводить названия разделов, параметров и описания в редакторе конфигов</div>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" id="set-translate-mod-cfg" checked />
+                  <span class="slider"></span>
+                </label>
+              </div>
+              <div class="setting-row">
+                <div>
                   <div class="setting-title">Сворачивать/закрывать окно при запуске</div>
                   <div class="setting-desc">Освобождает ресурсы пока открыт Minecraft</div>
                 </div>
@@ -1377,6 +1396,53 @@
         <button class="modal-close" data-close="modal-choose-source">✕</button>
       </div>
       <div class="modal-body" id="cs-options"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: MOD CONFIG EDITOR -->
+  <div id="modal-mod-config" class="modal-backdrop hidden">
+    <div class="modal glass-panel modal-xl mod-config-modal">
+      <div class="modal-header">
+        <div class="mc-cfg-head-left">
+          <img id="mc-cfg-icon" class="im-icon" src="assets/novaprism.svg" alt="" onerror="this.src='assets/novaprism.svg'" />
+          <div>
+            <h2 id="mc-cfg-title">Настройка мода</h2>
+            <p class="muted" id="mc-cfg-subtitle">Конфигурация</p>
+          </div>
+        </div>
+        <button class="modal-close" data-close="modal-mod-config">✕</button>
+      </div>
+
+      <div class="mc-cfg-toolbar">
+        <div class="mc-cfg-file-wrap rich-select-wrap" id="wrap-mc-cfg-file">
+          <select id="mc-cfg-file-select" class="hidden"></select>
+          <button type="button" class="rich-select-btn mc-cfg-rich-btn" id="btn-mc-cfg-file"></button>
+          <div class="rich-select-menu glass-panel mc-cfg-rich-menu hidden" id="menu-mc-cfg-file"></div>
+        </div>
+        <div class="mc-cfg-search-wrap">
+          <input type="text" id="mc-cfg-search" placeholder="Поиск настройки..." />
+        </div>
+        <div class="segmented" id="mc-cfg-mode-seg">
+          <button type="button" class="seg-btn active" data-val="visual">Конструктор</button>
+          <button type="button" class="seg-btn" data-val="raw">Код</button>
+        </div>
+        <button type="button" class="btn btn-glass btn-sm" id="btn-mc-cfg-open" title="Открыть файл конфигурации">↗ Открыть</button>
+      </div>
+
+      <div class="modal-body mc-cfg-body">
+        <div id="mc-cfg-visual-wrap" class="mc-cfg-sections"></div>
+        <div id="mc-cfg-raw-wrap" class="mc-cfg-raw-wrap hidden">
+          <textarea id="mc-cfg-raw-editor" spellcheck="false"></textarea>
+        </div>
+      </div>
+
+      <div class="modal-footer" style="justify-content:space-between; align-items:center;">
+        <span class="muted" id="mc-cfg-status"></span>
+        <div class="header-actions" style="gap:8px">
+          <button type="button" class="btn btn-glass" id="btn-mc-cfg-reload">Сбросить</button>
+          <button type="button" class="btn btn-primary" id="btn-mc-cfg-save">Сохранить</button>
+        </div>
+      </div>
     </div>
   </div>
 

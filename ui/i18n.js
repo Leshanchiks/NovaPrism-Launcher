@@ -94,6 +94,7 @@
     "Любой": "Any",
     "Категория": "Category",
     "Все категории": "All Categories",
+    "Среда": "Environment",
     "Сортировка": "Sort",
     "По скачиваниям": "Downloads",
     "По релевантности": "Relevance",
@@ -198,6 +199,8 @@
     "Обновить список": "Refresh List",
     "Моды и автообновления": "Mods & Auto-Updates",
     "Автообновление модов перед запуском": "Auto-update mods before launch",
+    "Автоперевод параметров модов на русский": "Auto-translate mod config parameters to Russian",
+    "Автоматически переводить названия разделов, параметров и описания в редакторе конфигов": "Automatically translate section names, parameter labels, and descriptions in the mod config editor",
     "Проверять и обновлять моды с Modrinth и CurseForge перед стартом": "Check and update Modrinth/CurseForge mods before launching",
     "Автобэкап миров перед обновлением модов": "Auto-backup worlds before updating mods",
     "Создавать ZIP-копии миров перед массовым обновлением модов": "Create ZIP world backups before bulk mod updates",
@@ -252,6 +255,11 @@
     "Общие": "Global",
     "Лёгкий": "Lite",
     "Свои": "Custom",
+    "⚙ Настроить": "⚙ Configure",
+    "Настройка мода": "Mod Configuration",
+    "Поиск настройки...": "Filter settings...",
+    "Конструктор": "Visual",
+    "Код": "Raw",
 
     // Modals & Detail Tabs
     "Новая сборка Minecraft": "New Minecraft Instance",

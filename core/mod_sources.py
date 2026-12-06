@@ -244,9 +244,10 @@ class ModRepository:
         sort: str = "downloads",  # relevance | downloads | updated | newest
         offset: int = 0,
         limit: int = 20,
+        environment: str = "",  # "" | client | server | client_only | server_only
     ) -> dict[str, Any]:
         """Search Modrinth, CurseForge, or both in parallel with unified result cards."""
-        cache_key = (query, source, project_type, mc_version, loader, category, sort, offset, limit)
+        cache_key = (query, source, project_type, mc_version, loader, category, sort, offset, limit, environment)
         cached = self._search_cache.get(cache_key)
         if cached and time.time() - cached[0] < 30:
             return cached[1]
@@ -265,6 +266,7 @@ class ModRepository:
                 sort=sort,
                 offset=offset if source == "modrinth" else offset // 2,
                 limit=limit if source == "modrinth" else max(15, limit),
+                environment=environment,
             )
 
         def run_cf() -> dict[str, Any]:
@@ -277,6 +279,7 @@ class ModRepository:
                 sort=sort,
                 offset=offset if source == "curseforge" else offset // 2,
                 limit=limit if source == "curseforge" else max(15, limit),
+                environment=environment,
             )
 
         mr_hits: list[dict[str, Any]] = []
@@ -310,6 +313,8 @@ class ModRepository:
                     errors.append(str(exc))
 
         results = _merge_search_hits(mr_hits, cf_hits, sort) if (mr_hits or cf_hits) else []
+        if source == "curseforge" and environment in ("client", "client_only", "server") and not errors:
+            errors.append("CurseForge API не поддерживает точный фильтр Client/Server — для него лучше выбрать Modrinth.")
         has_more = (
             (len(mr_hits) >= per_src_limit and (mr_offset + len(mr_hits) < mr_total))
             or (len(cf_hits) >= per_src_limit and (cf_offset + len(cf_hits) < cf_total))
@@ -330,6 +335,7 @@ class ModRepository:
         sort: str,
         offset: int,
         limit: int,
+        environment: str = "",
     ) -> dict[str, Any]:
         facets: list[list[str]] = [[f"project_type:{project_type}"]]
         if mc_version:
@@ -338,6 +344,13 @@ class ModRepository:
             facets.append([f"categories:{loader.lower()}"])
         if category:
             facets.append([f"categories:{category}"])
+        if project_type in ("mod", "modpack"):
+            if environment in ("client", "client_only"):
+                facets.append(["client_side:required", "client_side:optional"])
+                facets.append(["server_side:unsupported"])
+            elif environment in ("server", "server_only"):
+                facets.append(["server_side:required", "server_side:optional"])
+                facets.append(["client_side:unsupported"])
 
         mr_sort = sort if sort in ("relevance", "downloads", "follows", "newest", "updated") else "downloads"
         params = {
@@ -367,10 +380,21 @@ class ModRepository:
                     "categories": item.get("categories", []),
                     "versions": item.get("versions", []),
                     "project_type": item.get("project_type", project_type),
+                    "client_side": item.get("client_side", ""),
+                    "server_side": item.get("server_side", ""),
                     "updated": item.get("date_modified", ""),
                     "url": f"https://modrinth.com/{item.get('project_type', 'mod')}/{item.get('slug', item['project_id'])}",
                 }
             )
+        if project_type in ("mod", "modpack") and hits:
+            if environment in ("client", "client_only"):
+                strict = [h for h in hits if h.get("server_side") == "unsupported"]
+                if strict:
+                    hits = strict
+            elif environment in ("server", "server_only"):
+                strict = [h for h in hits if h.get("client_side") == "unsupported"]
+                if strict:
+                    hits = strict
         return {"hits": hits, "total": payload.get("total_hits", len(hits))}
 
     def _search_curseforge(
@@ -383,6 +407,7 @@ class ModRepository:
         sort: str,
         offset: int,
         limit: int,
+        environment: str = "",
     ) -> dict[str, Any]:
         sort_field_map = {"relevance": 1, "downloads": 6, "updated": 3, "newest": 11}
         params: dict[str, Any] = {
@@ -401,6 +426,8 @@ class ModRepository:
             params["modLoaderType"] = CF_LOADER_MAP[loader.lower()]
         if category and category in CF_CATEGORY_MAP:
             params["categoryId"] = CF_CATEGORY_MAP[category]
+        elif environment in ("server", "server_only") and project_type == "mod":
+            params["categoryId"] = 435
 
         payload = self._cf_get("/mods/search", params=params, req_timeout=8)
 

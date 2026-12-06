@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "NovaPrism Launcher"
-APP_VERSION = "1.1.2"
+APP_VERSION = "1.1.3"
 APP_AUTHOR = "Levas_Ananas"
 
 if getattr(sys, "frozen", False):
@@ -67,6 +67,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "auto_update_mods_on_launch": False,
     "auto_check_mod_updates": True,
     "auto_backup_on_update": True,
+    "translate_mod_configs": True,
     "discord_rpc": True,
     "curseforge_api_key": "",
     "show_snapshots": False,

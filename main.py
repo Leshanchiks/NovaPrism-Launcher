@@ -35,7 +35,7 @@ from core.instances import InstanceManager
 from core.launcher import GameLauncher, LaunchCancelledError
 from core.mod_sources import ModRepository
 from core.presets import PresetManager
-from core import updater as app_updater
+from core import mod_configs, updater as app_updater
 from core import world_tools
 
 UI_DIR = BUNDLE_DIR / "ui"
@@ -733,6 +733,7 @@ class NovaAPI:
         sort: str,
         offset: int,
         limit: int,
+        environment: str = "",
     ) -> dict[str, Any]:
         return self._mod_repo.search(
             query=query,
@@ -744,6 +745,7 @@ class NovaAPI:
             sort=sort,
             offset=offset,
             limit=limit,
+            environment=environment,
         )
 
     def get_mod_details(self, source: str, project_id: str, mc_version: str, loader: str) -> dict[str, Any]:
@@ -848,6 +850,52 @@ class NovaAPI:
             )
         finally:
             self._emit_progress("", 0, 0)
+
+    def find_mod_configs(
+        self,
+        instance_id: str,
+        mod_filename: str = "",
+        mod_name: str = "",
+        mod_slug: str = "",
+    ) -> dict[str, Any]:
+        return mod_configs.find_mod_configs(
+            self._instance_mgr,
+            instance_id=instance_id,
+            mod_filename=mod_filename,
+            mod_name=mod_name,
+            mod_slug=mod_slug,
+        )
+
+    def read_mod_config(self, instance_id: str, rel_path: str) -> dict[str, Any]:
+        mc_dir = self._instance_mgr.get_mc_dir(instance_id)
+        target = mod_configs._safe_config_path(mc_dir, rel_path)
+        res = mod_configs.parse_config_file(target)
+        res["rel_path"] = rel_path
+        res["name"] = target.name
+        res["suggestions"] = mod_configs.collect_instance_suggestions(mc_dir)
+        if load_settings().get("translate_mod_configs", True):
+            mod_configs.translate_parsed_config_ru(res)
+        return res
+
+    def save_mod_config(
+        self,
+        instance_id: str,
+        rel_path: str,
+        updates: dict[str, Any] | None = None,
+        raw_text: str | None = None,
+    ) -> dict[str, Any]:
+        mc_dir = self._instance_mgr.get_mc_dir(instance_id)
+        target = mod_configs._safe_config_path(mc_dir, rel_path)
+        res = mod_configs.save_config_file(target, updates=updates, raw_text_override=raw_text)
+        res["rel_path"] = rel_path
+        res["name"] = target.name
+        res["suggestions"] = mod_configs.collect_instance_suggestions(mc_dir)
+        if load_settings().get("translate_mod_configs", True):
+            mod_configs.translate_parsed_config_ru(res)
+        return res
+
+    def open_mod_config_file(self, instance_id: str, rel_path: str) -> None:
+        mod_configs.open_mod_config_file(self._instance_mgr, instance_id, rel_path)
 
     # ---- Worlds, Backups, Servers, Screenshots & Packs ----
 
