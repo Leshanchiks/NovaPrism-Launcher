@@ -10,7 +10,6 @@ import time
 import uuid
 from typing import Any
 
-# Standard Minecraft Java Edition Discord Application ID (fallback public client id for rich presence)
 DEFAULT_DISCORD_CLIENT_ID = "1218314820468412456"
 
 

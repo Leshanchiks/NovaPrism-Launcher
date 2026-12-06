@@ -9,7 +9,6 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body data-accent="emerald" data-glass="on" data-boot="splash">
-  <!-- Zero-lag 60fps Canvas Startup Splash -->
   <div id="splash-intro" class="splash-intro" aria-hidden="true">
     <canvas id="splash-canvas" class="splash-canvas"></canvas>
   </div>
@@ -58,6 +57,10 @@
           <span id="global-task-text">Подготовка...</span>
           <div class="task-bar" id="global-task-bar"><div id="global-task-bar-fill" class="task-bar-fill"></div></div>
         </div>
+        <button type="button" class="pill-act-btn kill hidden" id="btn-pill-cancel-task" title="Прервать операцию">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          <span id="lbl-pill-cancel">Прервать</span>
+        </button>
         <div class="pill-game-actions hidden" id="global-game-actions">
           <button type="button" class="pill-act-btn restart" id="btn-pill-restart" title="Перезапустить сборку">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
@@ -357,6 +360,306 @@
           </div>
 
           <div class="settings-grid">
+            <div class="glass-panel settings-card settings-card-wide preset-defaults-card">
+              <div class="preset-card-head">
+                <div>
+                  <div class="preset-head-title-row">
+                    <h3>Пресет настроек новых сборок</h3>
+                    <span class="brand-badge">AUTO-APPLY</span>
+                  </div>
+                  <div class="setting-desc">Общие параметры для всех новых сборок и модпаков</div>
+                </div>
+                <label class="switch" title="Включить автоприменение пресета для новых сборок">
+                  <input type="checkbox" id="preset-cfg-enabled" checked />
+                  <span class="slider"></span>
+                </label>
+              </div>
+
+              <div class="preset-live-strip" id="preset-live-strip">
+                <span class="preset-live-chip" id="plive-ram">4096 MB RAM</span>
+                <span class="preset-live-chip" id="plive-res">1280 × 720</span>
+                <span class="preset-live-chip" id="plive-loader">Fabric</span>
+                <span class="preset-live-chip" id="plive-rd">Прорисовка: 12 ч.</span>
+                <span class="preset-live-chip" id="plive-fps">120 FPS</span>
+                <span class="preset-live-chip" id="plive-fov">FOV 80°</span>
+              </div>
+
+              <div class="preset-subtabs-bar">
+                <div class="segmented" id="preset-cfg-tabs">
+                  <button type="button" class="seg-btn active" data-ptab="instance">Сборка и RAM</button>
+                  <button type="button" class="seg-btn" data-ptab="graphics">Графика и прорисовка</button>
+                  <button type="button" class="seg-btn" data-ptab="controls">Клавиши, мышь и звук</button>
+                </div>
+                <label class="preset-subtoggle" title="Автоматически записывать настройки игры (options.txt) при создании сборки">
+                  <input type="checkbox" id="go-enabled" checked />
+                  <span>Записывать options.txt</span>
+                </label>
+              </div>
+
+              <div id="preset-cfg-body">
+                <!-- TAB 1: INSTANCE & RAM -->
+                <div class="preset-cfg-grid preset-tab-pane active" id="ptab-instance">
+                  <div class="preset-cfg-col">
+                    <div class="setting-col">
+                      <div class="field-header-row">
+                        <span class="setting-title">Память (RAM): <strong id="preset-cfg-ram-label">4096 MB</strong></span>
+                      </div>
+                      <input type="range" id="preset-cfg-ram" min="1024" max="16384" step="512" value="4096" />
+                      <div class="filter-chips" id="preset-ram-quick-chips">
+                        <button type="button" class="chip-btn" data-ram="2048">2 GB</button>
+                        <button type="button" class="chip-btn" data-ram="4096">4 GB</button>
+                        <button type="button" class="chip-btn" data-ram="6144">6 GB</button>
+                        <button type="button" class="chip-btn" data-ram="8192">8 GB</button>
+                        <button type="button" class="chip-btn" data-ram="12288">12 GB</button>
+                      </div>
+                    </div>
+
+                    <div class="setting-col">
+                      <div class="field-header-row">
+                        <span class="setting-title">Разрешение окна игры</span>
+                        <div class="res-inputs">
+                          <input type="number" id="preset-cfg-win-w" value="1280" min="640" max="3840" />
+                          <span>×</span>
+                          <input type="number" id="preset-cfg-win-h" value="720" min="480" max="2160" />
+                        </div>
+                      </div>
+                      <div class="filter-chips" id="preset-res-quick-chips">
+                        <button type="button" class="chip-btn" data-w="1280" data-h="720">1280×720</button>
+                        <button type="button" class="chip-btn" data-w="1600" data-h="900">1600×900</button>
+                        <button type="button" class="chip-btn" data-w="1920" data-h="1080">1920×1080</button>
+                        <button type="button" class="chip-btn" data-w="2560" data-h="1440">2560×1440</button>
+                      </div>
+                    </div>
+
+                    <div class="setting-col">
+                      <span class="setting-title">Аргументы JVM по умолчанию</span>
+                      <div class="filter-chips" id="preset-cfg-jvm-chips">
+                        <button type="button" class="chip-btn" data-jvm-mode="global">Общие</button>
+                        <button type="button" class="chip-btn" data-jvm-mode="aikar">Aikar</button>
+                        <button type="button" class="chip-btn" data-jvm-mode="zgc">ZGC</button>
+                        <button type="button" class="chip-btn" data-jvm-mode="shenandoah">Shenandoah</button>
+                        <button type="button" class="chip-btn" data-jvm-mode="g1gc">G1GC</button>
+                        <button type="button" class="chip-btn" data-jvm-mode="lite">Лёгкий</button>
+                        <button type="button" class="chip-btn" data-jvm-mode="custom">Свои</button>
+                      </div>
+                      <input type="text" id="preset-cfg-jvm-args" class="full-input hidden" placeholder="-XX:+UseG1GC ..." />
+                    </div>
+                  </div>
+
+                  <div class="preset-cfg-col">
+                    <div class="setting-col">
+                      <span class="setting-title">Модлоадер по умолчанию</span>
+                      <div class="filter-chips" id="preset-cfg-loader-chips">
+                        <button type="button" class="chip-btn" data-loader="fabric">Fabric</button>
+                        <button type="button" class="chip-btn" data-loader="neoforge">NeoForge</button>
+                        <button type="button" class="chip-btn" data-loader="forge">Forge</button>
+                        <button type="button" class="chip-btn" data-loader="quilt">Quilt</button>
+                        <button type="button" class="chip-btn" data-loader="vanilla">Vanilla</button>
+                      </div>
+                    </div>
+
+                    <div class="setting-row">
+                      <div>
+                        <div class="setting-title">Цвет карточки по умолчанию</div>
+                        <div class="setting-desc">Градиент обложки новой сборки</div>
+                      </div>
+                      <div class="accent-swatches" id="preset-cfg-covers">
+                        <button type="button" class="swatch emerald" data-cover="emerald"></button>
+                        <button type="button" class="swatch violet" data-cover="violet"></button>
+                        <button type="button" class="swatch cyan" data-cover="cyan"></button>
+                        <button type="button" class="swatch amber" data-cover="amber"></button>
+                        <button type="button" class="swatch rose" data-cover="rose"></button>
+                        <button type="button" class="swatch indigo" data-cover="indigo"></button>
+                      </div>
+                    </div>
+
+                    <div class="setting-col">
+                      <span class="setting-title">Иконка новой сборки</span>
+                      <div class="icon-picker-grid" id="preset-cfg-icons"></div>
+                    </div>
+
+                    <div class="setting-row">
+                      <div>
+                        <div class="setting-title">Автообновление модов</div>
+                        <div class="setting-desc">Включать автопроверку обновлений в новых сборках</div>
+                      </div>
+                      <label class="switch">
+                        <input type="checkbox" id="preset-cfg-autoupdate" checked />
+                        <span class="slider"></span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- TAB 2: GRAPHICS & RENDER DISTANCE -->
+                <div class="preset-cfg-grid preset-tab-pane hidden" id="ptab-graphics">
+                  <div class="preset-cfg-col">
+                    <div class="setting-col">
+                      <div class="field-header-row">
+                        <span class="setting-title">Дистанция прорисовки: <strong id="go-rd-label">12 чанков</strong></span>
+                        <div class="filter-chips" id="go-rd-chips">
+                          <button type="button" class="chip-btn" data-rd="8">8</button>
+                          <button type="button" class="chip-btn" data-rd="12">12</button>
+                          <button type="button" class="chip-btn" data-rd="16">16</button>
+                          <button type="button" class="chip-btn" data-rd="24">24</button>
+                        </div>
+                      </div>
+                      <input type="range" id="go-render-distance" min="2" max="32" step="1" value="12" />
+                    </div>
+
+                    <div class="setting-col">
+                      <div class="field-header-row">
+                        <span class="setting-title">Дистанция симуляции: <strong id="go-sd-label">12 чанков</strong></span>
+                      </div>
+                      <input type="range" id="go-sim-distance" min="5" max="32" step="1" value="12" />
+                    </div>
+
+                    <div class="setting-col">
+                      <div class="field-header-row">
+                        <span class="setting-title">Лимит FPS: <strong id="go-fps-label">120 FPS</strong></span>
+                        <label class="preset-subtoggle">
+                          <input type="checkbox" id="go-vsync" />
+                          <span>VSync</span>
+                        </label>
+                      </div>
+                      <input type="range" id="go-max-fps" min="30" max="260" step="10" value="120" />
+                      <div class="filter-chips" id="go-fps-chips">
+                        <button type="button" class="chip-btn" data-fps="60">60</button>
+                        <button type="button" class="chip-btn" data-fps="120">120</button>
+                        <button type="button" class="chip-btn" data-fps="144">144</button>
+                        <button type="button" class="chip-btn" data-fps="240">240</button>
+                        <button type="button" class="chip-btn" data-fps="260">Без лимита</button>
+                      </div>
+                    </div>
+
+                    <div class="setting-col">
+                      <div class="field-header-row">
+                        <span class="setting-title">Угол обзора (FOV): <strong id="go-fov-label">80°</strong></span>
+                        <div class="filter-chips" id="go-fov-chips">
+                          <button type="button" class="chip-btn" data-fov="70">70°</button>
+                          <button type="button" class="chip-btn" data-fov="80">80°</button>
+                          <button type="button" class="chip-btn" data-fov="90">90°</button>
+                          <button type="button" class="chip-btn" data-fov="105">Quake</button>
+                        </div>
+                      </div>
+                      <input type="range" id="go-fov" min="30" max="110" step="1" value="80" />
+                    </div>
+                  </div>
+
+                  <div class="preset-cfg-col">
+                    <div class="setting-col">
+                      <span class="setting-title">Графика</span>
+                      <div class="filter-chips" id="go-gfx-chips">
+                        <button type="button" class="chip-btn" data-gfx="fast">Быстрая</button>
+                        <button type="button" class="chip-btn" data-gfx="fancy">Детальная</button>
+                        <button type="button" class="chip-btn" data-gfx="fabulous">Fabulous</button>
+                      </div>
+                    </div>
+
+                    <div class="setting-col">
+                      <span class="setting-title">Облака и частицы</span>
+                      <div class="preset-two-chips">
+                        <div class="filter-chips" id="go-clouds-chips">
+                          <button type="button" class="chip-btn" data-clouds="true">Облака: Детально</button>
+                          <button type="button" class="chip-btn" data-clouds="fast">Быстро</button>
+                          <button type="button" class="chip-btn" data-clouds="false">Выкл</button>
+                        </div>
+                        <div class="filter-chips" id="go-particles-chips">
+                          <button type="button" class="chip-btn" data-part="0">Частицы: Все</button>
+                          <button type="button" class="chip-btn" data-part="1">Меньше</button>
+                          <button type="button" class="chip-btn" data-part="2">Мин.</button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="setting-col">
+                      <div class="field-header-row">
+                        <span class="setting-title">Яркость (Gamma): <strong id="go-gamma-label">100%</strong></span>
+                        <div class="filter-chips" id="go-guiscale-chips">
+                          <button type="button" class="chip-btn" data-gui="0">GUI: Авто</button>
+                          <button type="button" class="chip-btn" data-gui="2">2×</button>
+                          <button type="button" class="chip-btn" data-gui="3">3×</button>
+                          <button type="button" class="chip-btn" data-gui="4">4×</button>
+                        </div>
+                      </div>
+                      <input type="range" id="go-gamma" min="0" max="100" step="5" value="100" />
+                    </div>
+
+                    <div class="preset-toggles-grid">
+                      <label class="preset-mini-toggle"><input type="checkbox" id="go-ao" checked /><span>Мягкое освещение</span></label>
+                      <label class="preset-mini-toggle"><input type="checkbox" id="go-shadows" checked /><span>Тени сущностей</span></label>
+                      <label class="preset-mini-toggle"><input type="checkbox" id="go-bob" checked /><span>Покачивание камеры</span></label>
+                      <label class="preset-mini-toggle"><input type="checkbox" id="go-fullscreen" /><span>Полный экран</span></label>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- TAB 3: KEYBINDS, MOUSE & SOUND -->
+                <div class="preset-cfg-grid preset-tab-pane hidden" id="ptab-controls">
+                  <div class="preset-cfg-col">
+                    <div class="field-header-row">
+                      <span class="setting-title">Привязка клавиш (кликните и нажмите клавишу)</span>
+                      <button type="button" class="btn btn-glass btn-sm" id="btn-go-reset-keys">Сбросить</button>
+                    </div>
+                    <div id="preset-keybinds-grid" class="keybinds-grid"></div>
+                  </div>
+
+                  <div class="preset-cfg-col">
+                    <div class="setting-col">
+                      <div class="field-header-row">
+                        <span class="setting-title">Чувствительность мыши: <strong id="go-sens-label">100%</strong></span>
+                      </div>
+                      <input type="range" id="go-mouse-sens" min="10" max="200" step="5" value="100" />
+                    </div>
+
+                    <div class="setting-col">
+                      <div class="field-header-row">
+                        <span class="setting-title">Общая громкость: <strong id="go-master-label">100%</strong></span>
+                      </div>
+                      <input type="range" id="go-sound-master" min="0" max="100" step="5" value="100" />
+                    </div>
+
+                    <div class="setting-col">
+                      <div class="field-header-row">
+                        <span class="setting-title">Музыка в игре: <strong id="go-music-label">25%</strong></span>
+                      </div>
+                      <input type="range" id="go-sound-music" min="0" max="100" step="5" value="25" />
+                    </div>
+
+                    <div class="setting-row">
+                      <span class="setting-title">Язык в Minecraft</span>
+                      <select id="go-lang">
+                        <option value="auto">Авто (как в лаунчере)</option>
+                        <option value="ru_ru">Русский (ru_ru)</option>
+                        <option value="en_us">English (en_us)</option>
+                        <option value="uk_ua">Українська (uk_ua)</option>
+                      </select>
+                    </div>
+
+                    <div class="preset-toggles-grid">
+                      <label class="preset-mini-toggle"><input type="checkbox" id="go-autojump" /><span>Автопрыжок</span></label>
+                      <label class="preset-mini-toggle"><input type="checkbox" id="go-raw-mouse" checked /><span>Raw Mouse Input</span></label>
+                      <label class="preset-mini-toggle"><input type="checkbox" id="go-toggle-sprint" /><span>Залипание бега</span></label>
+                      <label class="preset-mini-toggle"><input type="checkbox" id="go-toggle-crouch" /><span>Залипание приседа</span></label>
+                    </div>
+
+                    <div id="go-extra-wrap" class="go-extra-note hidden">
+                      <span id="go-extra-label">Импортированы доп. строки модов</span>
+                      <button type="button" class="btn btn-glass btn-sm" id="btn-go-clear-extra">Очистить</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="preset-cfg-foot">
+                <div class="preset-import-bar">
+                  <select id="preset-import-inst-select"></select>
+                  <button type="button" class="btn btn-glass btn-sm" id="btn-preset-import-inst">Взять настройки из сборки</button>
+                </div>
+                <button type="button" class="btn btn-glass btn-sm" id="btn-apply-preset-all">Применить ко всем уже созданным</button>
+              </div>
+            </div>
+
             <div class="glass-panel settings-card">
               <h3>Цвета и фон лаунчера</h3>
               <div class="setting-col">
@@ -652,7 +955,7 @@
               <div class="creator-about-card">
                 <img src="assets/novaprism.svg" alt="NovaPrism" />
                 <div>
-                  <div class="setting-title">NovaPrism Launcher v1.0.0</div>
+                  <div class="setting-title" id="about-app-title">NovaPrism Launcher v1.0.2</div>
                   <div class="setting-desc">Создатель: <strong class="creator-name">Levas_Ananas</strong></div>
                 </div>
               </div>
@@ -671,6 +974,13 @@
         <button class="modal-close" data-close="modal-create-instance">✕</button>
       </div>
       <div class="modal-body">
+        <div id="new-inst-preset-banner" class="preset-inherit-banner">
+          <div class="preset-inherit-text">
+            <strong>Пресет настроек:</strong>
+            <span id="new-inst-preset-summary">4096 MB · 1280×720 · Общий JVM</span>
+          </div>
+          <button type="button" class="btn btn-glass btn-sm" id="btn-new-inst-edit-preset">Настроить</button>
+        </div>
         <label class="field">
           <span>Название сборки</span>
           <input type="text" id="new-inst-name" placeholder="Например: Better Fabric 1.21" />
@@ -837,6 +1147,26 @@
               <input type="range" id="detail-edit-ram" min="1024" max="16384" step="512" value="4096" />
             </label>
           </div>
+          <div class="field-row">
+            <label class="field">
+              <span>Версия Minecraft</span>
+              <select id="detail-edit-mc"></select>
+            </label>
+            <label class="field">
+              <span>Модлоадер</span>
+              <select id="detail-edit-loader">
+                <option value="vanilla">Vanilla (без модов)</option>
+                <option value="fabric">Fabric</option>
+                <option value="neoforge">NeoForge</option>
+                <option value="forge">Forge</option>
+                <option value="quilt">Quilt</option>
+              </select>
+            </label>
+            <label class="field" id="detail-edit-loader-ver-field">
+              <span>Версия загрузчика</span>
+              <select id="detail-edit-loader-ver"><option value="">Последняя стабильная</option></select>
+            </label>
+          </div>
           <div class="field">
             <div class="field-header-row">
               <span>Иконка сборки</span>
@@ -865,10 +1195,20 @@
               <button type="button" class="swatch indigo" data-cover="indigo"></button>
             </div>
           </div>
-          <label class="field">
-            <span>Дополнительные аргументы JVM</span>
-            <input type="text" id="detail-edit-jvm" placeholder="Оставьте пустым для общих настроек" />
-          </label>
+          <div class="field-row">
+            <label class="field">
+              <span>Дополнительные аргументы JVM</span>
+              <input type="text" id="detail-edit-jvm" placeholder="Оставьте пустым для общих настроек" />
+            </label>
+            <div class="field">
+              <span>Разрешение окна</span>
+              <div class="res-inputs">
+                <input type="number" id="detail-edit-w" value="1280" min="640" max="3840" />
+                <span>×</span>
+                <input type="number" id="detail-edit-h" value="720" min="480" max="2160" />
+              </div>
+            </div>
+          </div>
           <div class="setting-row">
             <div>
               <div class="setting-title">Автообновление модов для этой сборки</div>
@@ -904,11 +1244,15 @@
               <h2 id="md-title">Mod Name</h2>
               <span id="md-source-badge" class="source-pill">Modrinth</span>
               <div id="md-source-switcher" class="segmented hidden"></div>
+              <span id="md-installed-pill" class="installed-badge hidden">✓ Установлено</span>
             </div>
             <p id="md-desc" class="muted"></p>
           </div>
         </div>
-        <button class="modal-close" data-close="modal-mod-detail">✕</button>
+        <div class="header-actions">
+          <button type="button" class="btn btn-glass btn-sm hidden" id="btn-md-open-url" title="Открыть страницу на сайте">↗ На сайте</button>
+          <button class="modal-close" data-close="modal-mod-detail">✕</button>
+        </div>
       </div>
       <div class="modal-body">
         <div id="md-gallery" class="md-gallery"></div>
@@ -918,6 +1262,7 @@
             <select id="md-version-select"></select>
           </div>
           <button class="btn btn-glass" id="btn-md-add-preset">+ В пресет</button>
+          <button class="btn btn-danger-soft hidden" id="btn-md-uninstall">Удалить из сборки</button>
           <button class="btn btn-primary" id="btn-md-install">Установить в сборку</button>
         </div>
         <div id="md-meta-info" class="muted md-meta-info"></div>

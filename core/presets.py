@@ -204,6 +204,8 @@ class PresetManager:
                     {
                         "source": src,
                         "project_id": pid,
+                        "slug": mod_item.get("slug", ""),
+                        "project_url": mod_item.get("project_url", ""),
                         "title": mod_item.get("title", pid),
                         "author": mod_item.get("author", ""),
                         "icon_url": mod_item.get("icon_url", ""),
@@ -425,8 +427,11 @@ class PresetManager:
         cover: str = "",
         icon: str = "",
         progress_cb: Callable[[str, int, int], None] | None = None,
+        cancel_event: Any = None,
     ) -> dict[str, Any]:
         """Create (or reuse) an instance with the resolved loader/MC version and install all mods + dependencies."""
+        if cancel_event is not None and cancel_event.is_set():
+            raise InterruptedError("Установка пресета прервана.")
         preset = self.get_preset(preset_id)
 
         if target_instance_id:
@@ -472,6 +477,8 @@ class PresetManager:
         total = max(1, len(compat_mods))
 
         for idx, mod_entry in enumerate(compat_mods, start=1):
+            if cancel_event is not None and cancel_event.is_set():
+                raise InterruptedError("Установка пресета прервана.")
             if progress_cb:
                 progress_cb(f"[{idx}/{total}] Установка {mod_entry['title']}...", idx - 1, total)
             try:
@@ -482,9 +489,12 @@ class PresetManager:
                     version_id=mod_entry["version_id"] or None,
                     project_type="mod",
                     install_deps=True,
+                    cancel_event=cancel_event,
                 )
                 if res.get("installed"):
                     installed.append(res["installed"])
+            except InterruptedError:
+                raise
             except Exception:
                 skipped.append(mod_entry["title"])
 

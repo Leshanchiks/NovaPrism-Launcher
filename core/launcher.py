@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from collections import deque
+import json
 import os
 import shlex
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -20,6 +22,10 @@ from .mod_sources import ModRepository
 
 VERSION_CACHE_PATH = CACHE_DIR / "mc_versions.json"
 VERSION_CACHE_TTL = 3600  # 1 hour
+
+
+class LaunchCancelledError(Exception):
+    """Raised when instance preparation or launch is cancelled."""
 
 
 def ensure_shared_junctions(mc_dir: Path) -> None:
@@ -85,23 +91,31 @@ class GameLauncher:
         except Exception:
             return []
 
+    def _check_cancel(self, cancel_event: threading.Event | None) -> None:
+        if cancel_event is not None and cancel_event.is_set():
+            raise LaunchCancelledError("Операция прервана пользователем.")
+
     def _make_callback(
         self,
         progress_cb: Callable[[str, int, int], None] | None,
+        cancel_event: threading.Event | None = None,
     ) -> dict[str, Any]:
         state = {"status": "", "max": 100, "progress": 0}
 
         def set_status(text: str) -> None:
+            self._check_cancel(cancel_event)
             state["status"] = text
             if progress_cb:
                 progress_cb(state["status"], state["progress"], state["max"])
 
         def set_progress(val: int) -> None:
+            self._check_cancel(cancel_event)
             state["progress"] = val
             if progress_cb:
                 progress_cb(state["status"], state["progress"], state["max"])
 
         def set_max(val: int) -> None:
+            self._check_cancel(cancel_event)
             state["max"] = max(1, val)
             if progress_cb:
                 progress_cb(state["status"], state["progress"], state["max"])
@@ -115,8 +129,10 @@ class GameLauncher:
         inst: dict[str, Any],
         settings: dict[str, Any],
         progress_cb: Callable[[str, int, int], None] | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> str:
         """Resolve or automatically install the Mojang JVM runtime required by mc_version."""
+        self._check_cancel(cancel_event)
         custom_inst_java = (inst.get("java_path") or "").strip()
         if custom_inst_java and Path(custom_inst_java).exists():
             return custom_inst_java
@@ -138,22 +154,98 @@ class GameLauncher:
         if exe_path and Path(exe_path).exists():
             return exe_path
 
+        self._check_cancel(cancel_event)
         if progress_cb:
             progress_cb(f"Загрузка Java ({jvm_name})...", 0, 100)
-        cb = self._make_callback(progress_cb)
+        cb = self._make_callback(progress_cb, cancel_event)
         mll.runtime.install_jvm_runtime(jvm_name, str(mc_dir), callback=cb)
+        self._check_cancel(cancel_event)
         exe_path = mll.runtime.get_executable_path(jvm_name, str(mc_dir))
         if not exe_path:
             raise RuntimeError(f"Не удалось установить Java Runtime ({jvm_name}).")
         return exe_path
+
+    def _is_version_ready(self, version_id: str, mc_dir: Path) -> bool:
+        """Check locally if version JSON, client JAR, libraries, and assets are already present."""
+        if not version_id:
+            return False
+        ver_json = mc_dir / "versions" / version_id / f"{version_id}.json"
+        if not ver_json.is_file():
+            return False
+        try:
+            data = json.loads(ver_json.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+
+        inherits = data.get("inheritsFrom")
+        if inherits:
+            parent_json = mc_dir / "versions" / inherits / f"{inherits}.json"
+            if not parent_json.is_file():
+                return False
+            try:
+                data = mll.install.inherit_json(data, str(mc_dir))
+            except (OSError, ValueError, KeyError):
+                return False
+
+        target_id = data.get("id") or version_id
+        client_jar = mc_dir / "versions" / target_id / f"{target_id}.jar"
+        if not client_jar.is_file() or client_jar.stat().st_size == 0:
+            if not inherits:
+                return False
+            parent_jar = mc_dir / "versions" / inherits / f"{inherits}.jar"
+            if not parent_jar.is_file() or parent_jar.stat().st_size == 0:
+                return False
+
+        idx_id = (data.get("assetIndex") or {}).get("id")
+        if idx_id:
+            idx_path = mc_dir / "assets" / "indexes" / f"{idx_id}.json"
+            if not idx_path.is_file():
+                return False
+            try:
+                objs = json.loads(idx_path.read_text(encoding="utf-8")).get("objects", {})
+                obj_dir = mc_dir / "assets" / "objects"
+                for obj in objs.values():
+                    h = obj.get("hash", "")
+                    if h and not (obj_dir / h[:2] / h).is_file():
+                        return False
+            except (OSError, ValueError, TypeError):
+                return False
+
+        libs_dir = mc_dir / "libraries"
+        for lib in data.get("libraries", []):
+            if "rules" in lib and not mll.install.parse_rule_list(lib["rules"], {}):
+                continue
+            art = ((lib.get("downloads") or {}).get("artifact") or {})
+            rel = art.get("path")
+            if not rel and lib.get("name"):
+                parts = lib["name"].split(":")
+                if len(parts) >= 3:
+                    grp = parts[0].replace(".", "/")
+                    name = parts[1]
+                    ver_part = parts[2]
+                    ver = ver_part.split("@")[0]
+                    ext = ver_part.split("@")[1] if "@" in ver_part else "jar"
+                    cls = ""
+                    if len(parts) > 3:
+                        cls_part = parts[3]
+                        cls = f"-{cls_part.split('@')[0]}"
+                        if "@" in cls_part:
+                            ext = cls_part.split("@")[1]
+                    rel = f"{grp}/{name}/{ver}/{name}-{ver}{cls}.{ext}"
+            if rel and not (libs_dir / rel).is_file():
+                return False
+
+        return True
 
     def prepare_instance(
         self,
         instance_id: str,
         progress_cb: Callable[[str, int, int], None] | None = None,
         log_cb: Callable[[str], None] | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> tuple[str, str]:
         """Install/verify Vanilla MC, Java Runtime, and selected Mod Loader. Returns (version_id, java_exe)."""
+        self._check_cancel(cancel_event)
         inst = self.instance_mgr.get_instance(instance_id)
         settings = load_settings()
         mc_dir = self.instance_mgr.get_mc_dir(instance_id)
@@ -162,50 +254,75 @@ class GameLauncher:
         mc_version = inst["mc_version"]
         loader = (inst.get("loader") or "vanilla").lower()
         loader_version = (inst.get("loader_version") or "").strip()
-        cb = self._make_callback(progress_cb)
+        cb = self._make_callback(progress_cb, cancel_event)
 
-        if log_cb:
-            log_cb(f"[NovaPrism] Проверка файлов Minecraft {mc_version} ({loader})...")
+        if loader == "vanilla":
+            if self._is_version_ready(mc_version, mc_dir):
+                if log_cb:
+                    log_cb(f"[NovaPrism] Файлы Minecraft {mc_version} готовы — быстрый запуск.")
+            else:
+                if log_cb:
+                    log_cb(f"[NovaPrism] Загрузка файлов Minecraft {mc_version}...")
+                if progress_cb:
+                    progress_cb(f"Установка Minecraft {mc_version}...", 0, 100)
+                mll.install.install_minecraft_version(mc_version, str(mc_dir), callback=cb)
 
-        # 1. Install Vanilla MC first so version JSON + Java runtime metadata are present
-        if progress_cb:
-            progress_cb(f"Проверка Minecraft {mc_version}...", 0, 100)
-        mll.install.install_minecraft_version(mc_version, str(mc_dir), callback=cb)
-
-        # 2. Ensure required Java Runtime
-        java_exe = self.ensure_java_runtime(mc_version, mc_dir, inst, settings, progress_cb)
-        # Prefer javaw.exe on Windows if running without needing java.exe console, though java.exe gives stdout logs
-        if log_cb:
-            log_cb(f"[NovaPrism] Java: {java_exe}")
-
-        # 3. Install Mod Loader if not vanilla
-        launch_version = inst.get("installed_version_id") or mc_version
-        if loader != "vanilla":
+            self._check_cancel(cancel_event)
+            java_exe = self.ensure_java_runtime(mc_version, mc_dir, inst, settings, progress_cb, cancel_event=cancel_event)
+            if log_cb:
+                log_cb(f"[NovaPrism] Java: {java_exe}")
+            launch_version = mc_version
+        else:
             ml = mll.mod_loader.get_mod_loader(loader)
             if not loader_version:
                 loader_version = ml.get_latest_loader_version(mc_version)
                 self.instance_mgr.update_instance(instance_id, {"loader_version": loader_version})
 
             installed_ver = ml.get_installed_version(mc_version, loader_version)
-            ver_json = mc_dir / "versions" / installed_ver / f"{installed_ver}.json"
-            if not ver_json.exists():
-                if progress_cb:
-                    progress_cb(f"Установка {loader.capitalize()} {loader_version}...", 0, 100)
+            if self._is_version_ready(installed_ver, mc_dir):
                 if log_cb:
-                    log_cb(f"[NovaPrism] Установка {loader.capitalize()} {loader_version} для MC {mc_version}...")
-                installed_ver = ml.install(
-                    mc_version,
-                    str(mc_dir),
-                    loader_version=loader_version,
-                    callback=cb,
-                    java=java_exe,
-                )
+                    log_cb(f"[NovaPrism] Файлы {loader.capitalize()} ({installed_ver}) готовы — быстрый запуск.")
+                self._check_cancel(cancel_event)
+                java_exe = self.ensure_java_runtime(mc_version, mc_dir, inst, settings, progress_cb, cancel_event=cancel_event)
+                if log_cb:
+                    log_cb(f"[NovaPrism] Java: {java_exe}")
             else:
-                # Verify loader libraries
-                mll.install.install_minecraft_version(installed_ver, str(mc_dir), callback=cb)
+                if not self._is_version_ready(mc_version, mc_dir):
+                    if log_cb:
+                        log_cb(f"[NovaPrism] Загрузка файлов Minecraft {mc_version}...")
+                    if progress_cb:
+                        progress_cb(f"Установка Minecraft {mc_version}...", 0, 100)
+                    mll.install.install_minecraft_version(mc_version, str(mc_dir), callback=cb)
+
+                self._check_cancel(cancel_event)
+                java_exe = self.ensure_java_runtime(mc_version, mc_dir, inst, settings, progress_cb, cancel_event=cancel_event)
+                if log_cb:
+                    log_cb(f"[NovaPrism] Java: {java_exe}")
+
+                ver_json = mc_dir / "versions" / installed_ver / f"{installed_ver}.json"
+                if not ver_json.exists():
+                    self._check_cancel(cancel_event)
+                    if progress_cb:
+                        progress_cb(f"Установка {loader.capitalize()} {loader_version}...", 0, 100)
+                    if log_cb:
+                        log_cb(f"[NovaPrism] Установка {loader.capitalize()} {loader_version} для MC {mc_version}...")
+                    installed_ver = ml.install(
+                        mc_version,
+                        str(mc_dir),
+                        loader_version=loader_version,
+                        callback=cb,
+                        java=java_exe,
+                    )
+                else:
+                    if progress_cb:
+                        progress_cb(f"Проверка {loader.capitalize()} {loader_version}...", 0, 100)
+                    mll.install.install_minecraft_version(installed_ver, str(mc_dir), callback=cb)
+
             launch_version = installed_ver
 
-        self.instance_mgr.update_instance(instance_id, {"installed_version_id": launch_version})
+        self._check_cancel(cancel_event)
+        if inst.get("installed_version_id") != launch_version:
+            self.instance_mgr.update_instance(instance_id, {"installed_version_id": launch_version})
         return launch_version, java_exe
 
     def launch_instance(
@@ -215,6 +332,7 @@ class GameLauncher:
         log_cb: Callable[[str], None] | None = None,
         exit_cb: Callable[[int, int], None] | None = None,
         started_cb: Callable[[], None] | None = None,
+        cancel_event: threading.Event | None = None,
         quick_play_world: str = "",
         quick_play_server: str = "",
     ) -> None:
@@ -222,17 +340,20 @@ class GameLauncher:
         if instance_id in self.running_processes and self.running_processes[instance_id].poll() is None:
             raise RuntimeError("Эта сборка уже запущена!")
 
+        self._check_cancel(cancel_event)
         settings = load_settings()
         inst = self.instance_mgr.get_instance(instance_id)
 
         # Optional pre-launch auto-update of mods
         if settings.get("auto_update_mods_on_launch") and inst.get("auto_update_mods", True):
             try:
+                self._check_cancel(cancel_event)
                 if progress_cb:
                     progress_cb("Проверка обновлений модов...", 10, 100)
                 if log_cb:
                     log_cb("[NovaPrism] Автопроверка обновлений модов...")
                 check = self.mod_repo.check_updates(instance_id)
+                self._check_cancel(cancel_event)
                 if check["updates_count"] > 0:
                     if log_cb:
                         log_cb(f"[NovaPrism] Найдено обновлений: {check['updates_count']}. Обновляем...")
@@ -242,15 +363,24 @@ class GameLauncher:
                     )
                     if log_cb:
                         log_cb(f"[NovaPrism] Обновлено модов: {', '.join(res['updated'])}")
+            except LaunchCancelledError:
+                raise
             except Exception as exc:
                 if log_cb:
                     log_cb(f"[NovaPrism] Предупреждение автообновления: {exc}")
 
+        self._check_cancel(cancel_event)
         creds = self.account_mgr.get_launch_credentials()
         if log_cb:
             log_cb(f"[NovaPrism] Аккаунт: {creds['username']} ({'Microsoft' if creds['user_type'] == 'msa' else 'Offline'})")
 
-        launch_version, java_exe = self.prepare_instance(instance_id, progress_cb=progress_cb, log_cb=log_cb)
+        launch_version, java_exe = self.prepare_instance(
+            instance_id,
+            progress_cb=progress_cb,
+            log_cb=log_cb,
+            cancel_event=cancel_event,
+        )
+        self._check_cancel(cancel_event)
 
         mc_dir = self.instance_mgr.get_mc_dir(instance_id)
         ram_mb = int(inst.get("ram_mb") or settings.get("default_ram_mb") or 4096)
@@ -265,12 +395,12 @@ class GameLauncher:
             "uuid": creds["uuid"],
             "token": creds["token"],
             "launcherName": "NovaPrism",
-            "launcherVersion": "1.0.0",
+            "launcherVersion": "1.0.2",
             "executablePath": java_exe,
             "jvmArguments": jvm_args,
             "customResolution": True,
-            "resolutionWidth": str(settings.get("window_width", 1280)),
-            "resolutionHeight": str(settings.get("window_height", 720)),
+            "resolutionWidth": str(inst.get("window_width") or settings.get("window_width", 1280)),
+            "resolutionHeight": str(inst.get("window_height") or settings.get("window_height", 720)),
         }
 
         if quick_play_world:
@@ -278,7 +408,6 @@ class GameLauncher:
             if log_cb:
                 log_cb(f"[NovaPrism] Быстрый вход в мир: {quick_play_world}")
         elif quick_play_server:
-            # Support both MC >= 1.20 Quick Play and legacy --server/--port
             ver_parts = [int(x) for x in inst["mc_version"].split(".")[:2] if x.isdigit()]
             if len(ver_parts) >= 2 and (ver_parts[0] > 1 or ver_parts[1] >= 20):
                 options["quickPlayMultiplayer"] = quick_play_server
@@ -293,6 +422,7 @@ class GameLauncher:
                 log_cb(f"[NovaPrism] Быстрое подключение к серверу: {quick_play_server}")
 
         command = mll.command.get_minecraft_command(launch_version, str(mc_dir), options)
+        self._check_cancel(cancel_event)
 
         if progress_cb:
             progress_cb("Запуск Minecraft...", 100, 100)

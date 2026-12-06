@@ -6,6 +6,7 @@ import concurrent.futures
 import hashlib
 import json
 import re
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -160,6 +161,8 @@ class ModRepository:
         self.instance_mgr = instance_mgr
         self._session = requests.Session()
         self._search_cache: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
+        self._enrich_locks: dict[str, threading.Lock] = {}
+        self._enriched_done: set[str] = set()
 
     def _cf_get(self, path: str, params: dict[str, Any] | None = None, req_timeout: int = 10) -> dict[str, Any]:
         base, headers = _cf_base_and_headers()
@@ -445,6 +448,7 @@ class ModRepository:
             return {
                 "source": "modrinth",
                 "id": proj["id"],
+                "slug": proj.get("slug", ""),
                 "title": proj.get("title", ""),
                 "description": proj.get("description", ""),
                 "body": proj.get("body", ""),
@@ -512,6 +516,7 @@ class ModRepository:
         return {
             "source": "curseforge",
             "id": str(proj.get("id", project_id)),
+            "slug": proj.get("slug", ""),
             "title": proj.get("name", ""),
             "description": proj.get("summary", ""),
             "body": proj.get("summary", ""),
@@ -534,9 +539,12 @@ class ModRepository:
         project_type: str = "mod",
         install_deps: bool = True,
         progress_cb: Callable[[str], None] | None = None,
+        cancel_event: Any = None,
         _visited: set[str] | None = None,
     ) -> dict[str, Any]:
         """Download and install a mod, resourcepack, shader, or modpack into an instance."""
+        if cancel_event is not None and cancel_event.is_set():
+            raise InterruptedError("Установка отменена.")
         if _visited is None:
             _visited = set()
         visit_key = f"{source}:{project_id}"
@@ -552,21 +560,40 @@ class ModRepository:
             loader=inst["loader"],
         )
         versions = details.get("versions", [])
+        if version_id and not any(str(v["id"]) == str(version_id) for v in versions):
+            fallback_details = self.get_project_details(
+                source=source,
+                project_id=project_id,
+                mc_version="",
+                loader=inst["loader"],
+            )
+            if not any(str(v["id"]) == str(version_id) for v in fallback_details.get("versions", [])):
+                fallback_details = self.get_project_details(
+                    source=source,
+                    project_id=project_id,
+                    mc_version="",
+                    loader="",
+                )
+            if any(str(v["id"]) == str(version_id) for v in fallback_details.get("versions", [])):
+                details = fallback_details
+                versions = details.get("versions", [])
         if not versions:
             raise RuntimeError(
                 f"Не найдена совместимая версия '{details.get('title', project_id)}' для MC {inst['mc_version']} ({inst['loader']})."
             )
 
-        chosen = next((v for v in versions if v["id"] == version_id), versions[0])
+        chosen = next((v for v in versions if str(v["id"]) == str(version_id)), versions[0])
         actual_type = details.get("project_type", project_type)
 
         if actual_type == "modpack" and chosen["filename"].endswith(".mrpack"):
             tmp_pack = self.instance_mgr.get_mc_dir(instance_id).parent / chosen["filename"]
             if progress_cb:
                 progress_cb(f"Скачивание модпака {details['title']}...")
-            self._download_file(chosen["url"], tmp_pack)
-            new_inst = self.instance_mgr.import_mrpack(str(tmp_pack), custom_name=details["title"])
-            tmp_pack.unlink(missing_ok=True)
+            self._download_file(chosen["url"], tmp_pack, cancel_event=cancel_event)
+            try:
+                new_inst = self.instance_mgr.import_mrpack(str(tmp_pack), custom_name=details["title"], cancel_event=cancel_event)
+            finally:
+                tmp_pack.unlink(missing_ok=True)
             return {"installed": details["title"], "instance": new_inst}
 
         mc_dir = self.instance_mgr.get_mc_dir(instance_id)
@@ -584,29 +611,40 @@ class ModRepository:
                 if existing.get("project_id") == str(project_id) and existing.get("source") == source:
                     if existing["base_filename"] != chosen["filename"]:
                         self.instance_mgr.delete_mod(instance_id, existing["filename"])
+        elif actual_type in ("resourcepack", "shader"):
+            for existing in self.instance_mgr.list_installed_catalog(instance_id):
+                if (
+                    existing.get("project_type") == actual_type
+                    and existing.get("project_id") == str(project_id)
+                    and existing.get("source") == source
+                    and existing["base_filename"] != chosen["filename"]
+                ):
+                    (target_dir / existing["filename"]).unlink(missing_ok=True)
+                    self.instance_mgr.remove_pack_record(instance_id, actual_type, existing["filename"])
 
         dest = target_dir / chosen["filename"]
         if progress_cb:
             progress_cb(f"Скачивание {details['title']} ({chosen['version_number']})...")
-        self._download_file(chosen["url"], dest)
+        self._download_file(chosen["url"], dest, cancel_event=cancel_event)
         actual_sha1 = sha1_file(dest)
 
+        record_payload = {
+            "source": source,
+            "project_id": str(project_id),
+            "slug": details.get("slug", ""),
+            "project_url": details.get("url", ""),
+            "project_name": details.get("title", chosen["filename"]),
+            "version_id": chosen["id"],
+            "version_number": chosen["version_number"],
+            "icon_url": details.get("icon_url", ""),
+            "author": details.get("author", ""),
+            "sha1": chosen.get("sha1") or actual_sha1,
+            "update_available": None,
+        }
         if actual_type == "mod":
-            self.instance_mgr.record_installed_mod(
-                instance_id,
-                chosen["filename"],
-                {
-                    "source": source,
-                    "project_id": str(project_id),
-                    "project_name": details.get("title", chosen["filename"]),
-                    "version_id": chosen["id"],
-                    "version_number": chosen["version_number"],
-                    "icon_url": details.get("icon_url", ""),
-                    "author": details.get("author", ""),
-                    "sha1": chosen.get("sha1") or actual_sha1,
-                    "update_available": None,
-                },
-            )
+            self.instance_mgr.record_installed_mod(instance_id, chosen["filename"], record_payload)
+        elif actual_type in ("resourcepack", "shader"):
+            self.instance_mgr.record_installed_pack(instance_id, actual_type, chosen["filename"], record_payload)
 
         installed_deps: list[str] = []
         if install_deps and actual_type == "mod":
@@ -616,6 +654,8 @@ class ModRepository:
                 if m.get("project_id")
             }
             for dep_id in chosen.get("dependencies", []):
+                if cancel_event is not None and cancel_event.is_set():
+                    raise InterruptedError("Установка отменена.")
                 if str(dep_id) in already_ids:
                     continue
                 try:
@@ -626,10 +666,13 @@ class ModRepository:
                         project_type="mod",
                         install_deps=True,
                         progress_cb=progress_cb,
+                        cancel_event=cancel_event,
                         _visited=_visited,
                     )
                     if dep_res.get("installed"):
                         installed_deps.append(dep_res["installed"])
+                except InterruptedError:
+                    raise
                 except Exception:
                     pass
 
@@ -639,12 +682,16 @@ class ModRepository:
             "dependencies": installed_deps,
         }
 
-    def _download_file(self, url: str, dest: Path) -> None:
+    def _download_file(self, url: str, dest: Path, cancel_event: Any = None) -> None:
         with requests.get(url, stream=True, headers={"User-Agent": USER_AGENT}, timeout=30) as resp:
             resp.raise_for_status()
             tmp = dest.with_suffix(dest.suffix + ".part")
             with tmp.open("wb") as fh:
                 for chunk in resp.iter_content(chunk_size=65536):
+                    if cancel_event is not None and cancel_event.is_set():
+                        fh.close()
+                        tmp.unlink(missing_ok=True)
+                        raise InterruptedError("Скачивание отменено.")
                     if chunk:
                         fh.write(chunk)
             tmp.replace(dest)
@@ -662,7 +709,6 @@ class ModRepository:
         db = self.instance_mgr._load_mods_db(inst_dir)
         updates: list[dict[str, Any]] = []
 
-        # 1. Batch check Modrinth by SHA-1 hash for ALL mods (even manually added / Prism-imported!)
         hash_to_mod: dict[str, dict[str, Any]] = {}
         for m in mods:
             if m["source"] == "curseforge":
@@ -762,6 +808,141 @@ class ModRepository:
             "mods": self.instance_mgr.list_installed_mods(instance_id),
         }
 
+    def get_installed_mod_versions(
+        self,
+        instance_id: str,
+        filename: str,
+        include_all_mc: bool = False,
+    ) -> dict[str, Any]:
+        """Resolve an installed mod's source project and return available versions."""
+        inst = self.instance_mgr.get_instance(instance_id)
+        mods = self.instance_mgr.list_installed_mods(instance_id)
+        target = next((m for m in mods if m["filename"] == filename or m["base_filename"] == filename), None)
+        if not target:
+            raise ValueError(f"Мод '{filename}' не найден в сборке.")
+
+        source = (target.get("source") or "local").lower()
+        project_id = str(target.get("project_id") or "").strip()
+        current_vid = str(target.get("version_id") or "").strip()
+        current_vnum = target.get("version_number") or ""
+        mc_dir = self.instance_mgr.get_mc_dir(instance_id)
+        mod_path = mc_dir / "mods" / target["filename"]
+
+        if (source == "local" or not project_id) and mod_path.exists():
+            file_hash = target.get("sha1") or sha1_file(mod_path)
+            try:
+                resp = requests.post(
+                    f"{MODRINTH_API}/version_files",
+                    json={"hashes": [file_hash], "algorithm": "sha1"},
+                    headers=_mr_headers(),
+                    timeout=TIMEOUT,
+                )
+                if resp.status_code == 200:
+                    data = resp.json() or {}
+                    ver_obj = data.get(file_hash)
+                    if ver_obj and ver_obj.get("project_id"):
+                        source = "modrinth"
+                        project_id = str(ver_obj["project_id"])
+                        current_vid = str(ver_obj.get("id") or "")
+                        current_vnum = ver_obj.get("version_number") or current_vnum
+                        self.instance_mgr.record_installed_mod(
+                            instance_id,
+                            target["base_filename"],
+                            {
+                                "source": source,
+                                "project_id": project_id,
+                                "project_name": target.get("project_name") or target["base_filename"],
+                                "version_id": current_vid,
+                                "version_number": current_vnum,
+                                "icon_url": target.get("icon_url", ""),
+                                "sha1": file_hash,
+                            },
+                        )
+            except Exception:
+                pass
+
+        if source not in ("modrinth", "curseforge") or not project_id:
+            raise ValueError("Не удалось определить источник этого мода на Modrinth или CurseForge.")
+
+        mc_ver = "" if include_all_mc else inst["mc_version"]
+        details = self.get_project_details(
+            source=source,
+            project_id=project_id,
+            mc_version=mc_ver,
+            loader=inst["loader"],
+        )
+        all_mc_fallback = False
+        if not details.get("versions") and not include_all_mc:
+            fallback = self.get_project_details(
+                source=source,
+                project_id=project_id,
+                mc_version="",
+                loader=inst["loader"],
+            )
+            if fallback.get("versions"):
+                details = fallback
+                all_mc_fallback = True
+
+        versions = details.get("versions", [])
+        if not current_vid and versions:
+            matched = next(
+                (
+                    v for v in versions
+                    if (target.get("sha1") and v.get("sha1") == target["sha1"])
+                    or v.get("filename") == target["base_filename"]
+                ),
+                None,
+            )
+            if matched:
+                current_vid = str(matched["id"])
+
+        return {
+            "source": source,
+            "project_id": project_id,
+            "project_name": details.get("title") or target.get("project_name"),
+            "current_version_id": current_vid,
+            "current_version_number": current_vnum,
+            "mc_version": inst["mc_version"],
+            "loader": inst["loader"],
+            "all_mc_fallback": all_mc_fallback or include_all_mc,
+            "versions": versions,
+        }
+
+    def switch_installed_mod_version(
+        self,
+        instance_id: str,
+        old_filename: str,
+        source: str,
+        project_id: str,
+        version_id: str,
+        progress_cb: Callable[[str], None] | None = None,
+        cancel_event: Any = None,
+    ) -> dict[str, Any]:
+        """Switch an installed mod to another version while preserving enabled state."""
+        was_enabled = not old_filename.endswith(".disabled")
+        res = self.install_content(
+            instance_id=instance_id,
+            source=source,
+            project_id=project_id,
+            version_id=version_id,
+            project_type="mod",
+            install_deps=True,
+            progress_cb=progress_cb,
+            cancel_event=cancel_event,
+        )
+        new_filename = res.get("filename") or ""
+        old_base = old_filename[: -len(".disabled")] if not was_enabled else old_filename
+        if new_filename and old_base != new_filename:
+            mc_mods = self.instance_mgr.get_mc_dir(instance_id) / "mods"
+            if (mc_mods / old_filename).exists():
+                self.instance_mgr.delete_mod(instance_id, old_filename)
+        if new_filename and not was_enabled:
+            self.instance_mgr.toggle_mod(instance_id, new_filename)
+        return {
+            **res,
+            "mods": self.instance_mgr.list_installed_mods(instance_id),
+        }
+
     def apply_updates(
         self,
         instance_id: str,
@@ -794,6 +975,8 @@ class ModRepository:
             db["mods"][upd["filename"]] = {
                 "source": upd["source"],
                 "project_id": upd["project_id"],
+                "slug": old_rec.get("slug", ""),
+                "project_url": old_rec.get("project_url", ""),
                 "project_name": old_rec.get("project_name", m["project_name"]),
                 "version_id": upd["version_id"],
                 "version_number": upd["version_number"],
@@ -810,3 +993,170 @@ class ModRepository:
             "updated": updated_names,
             "mods": self.instance_mgr.list_installed_mods(instance_id),
         }
+
+    def enrich_instance_mods(self, instance_id: str, force: bool = False) -> list[dict[str, Any]]:
+        """Batch-resolve icons, proper titles, slugs, and website URLs for installed mods and packs."""
+        lock = self._enrich_locks.setdefault(instance_id, threading.Lock())
+        with lock:
+            if not force and instance_id in self._enriched_done:
+                return self.instance_mgr.list_installed_mods(instance_id)
+
+            self.instance_mgr.sync_prism_index(instance_id, force=force)
+            inst_dir = Path(self.instance_mgr.get_instance(instance_id)["path"])
+            mc_dir = self.instance_mgr.get_mc_dir(instance_id)
+            mods_dir = mc_dir / "mods"
+            db = self.instance_mgr._load_mods_db(inst_dir)
+            changed = False
+
+            # 1. Identify local/untracked JARs via Modrinth batch SHA-1 lookup
+            hash_to_file: dict[str, tuple[str, Path]] = {}
+            if mods_dir.is_dir():
+                for file in mods_dir.iterdir():
+                    if not file.is_file():
+                        continue
+                    n = file.name
+                    if n.endswith(".jar"):
+                        base = n
+                    elif n.endswith(".jar.disabled"):
+                        base = n[: -len(".disabled")]
+                    else:
+                        continue
+                    rec = db["mods"].get(base) or db["mods"].get(n) or {}
+                    if rec.get("source", "local") == "local" or not rec.get("project_id"):
+                        h = rec.get("sha1") or sha1_file(file)
+                        hash_to_file[h] = (base, file)
+
+            if hash_to_file:
+                hashes = list(hash_to_file.keys())
+                for i in range(0, len(hashes), 100):
+                    chunk = hashes[i : i + 100]
+                    try:
+                        resp = self._session.post(
+                            f"{MODRINTH_API}/version_files",
+                            json={"hashes": chunk, "algorithm": "sha1"},
+                            headers=_mr_headers(),
+                            timeout=TIMEOUT,
+                        )
+                        if resp.status_code == 200:
+                            data = resp.json() or {}
+                            for h_val, ver in data.items():
+                                pair = hash_to_file.get(h_val)
+                                if not pair or not ver.get("project_id"):
+                                    continue
+                                base = pair[0]
+                                rec = dict(db["mods"].get(base) or {})
+                                rec["source"] = "modrinth"
+                                rec["project_id"] = str(ver["project_id"])
+                                rec["version_id"] = str(ver.get("id") or "")
+                                if ver.get("version_number"):
+                                    rec["version_number"] = ver["version_number"]
+                                rec["sha1"] = h_val
+                                db["mods"][base] = rec
+                                changed = True
+                    except Exception:
+                        pass
+
+            # 2. Batch Modrinth project metadata (icons, canonical titles, slugs, URLs)
+            mr_ids: set[str] = set()
+            for rec in db.get("mods", {}).values():
+                if rec.get("source") == "modrinth" and rec.get("project_id"):
+                    if not rec.get("icon_url") or not rec.get("slug") or not rec.get("project_url"):
+                        mr_ids.add(str(rec["project_id"]))
+            for rec in db.get("packs", {}).values():
+                if rec.get("source") == "modrinth" and rec.get("project_id"):
+                    if not rec.get("icon_url") or not rec.get("slug") or not rec.get("project_url"):
+                        mr_ids.add(str(rec["project_id"]))
+
+            mr_map: dict[str, dict[str, Any]] = {}
+            mr_list = sorted(mr_ids)
+            for i in range(0, len(mr_list), 100):
+                chunk = mr_list[i : i + 100]
+                try:
+                    resp = self._session.get(
+                        f"{MODRINTH_API}/projects",
+                        params={"ids": json.dumps(chunk)},
+                        headers=_mr_headers(),
+                        timeout=TIMEOUT,
+                    )
+                    if resp.status_code == 200:
+                        for proj in resp.json() or []:
+                            if proj.get("id"):
+                                mr_map[str(proj["id"])] = proj
+                except Exception:
+                    pass
+
+            if mr_map:
+                for rec in db.get("mods", {}).values():
+                    if rec.get("source") == "modrinth":
+                        proj = mr_map.get(str(rec.get("project_id", "")))
+                        if proj:
+                            if proj.get("title"):
+                                rec["project_name"] = proj["title"]
+                            if proj.get("slug"):
+                                rec["slug"] = proj["slug"]
+                                rec["project_url"] = f"https://modrinth.com/{proj.get('project_type', 'mod')}/{proj['slug']}"
+                            if proj.get("icon_url"):
+                                rec["icon_url"] = proj["icon_url"]
+                            changed = True
+                for rec in db.get("packs", {}).values():
+                    if rec.get("source") == "modrinth":
+                        proj = mr_map.get(str(rec.get("project_id", "")))
+                        if proj:
+                            if proj.get("title"):
+                                rec["project_name"] = proj["title"]
+                            if proj.get("slug"):
+                                rec["slug"] = proj["slug"]
+                                ptype = proj.get("project_type", "mod")
+                                rec["project_url"] = f"https://modrinth.com/{ptype}/{proj['slug']}"
+                            if proj.get("icon_url"):
+                                rec["icon_url"] = proj["icon_url"]
+                            changed = True
+
+            # 3. Parallel CurseForge project metadata (icons, names, slugs, websiteUrl)
+            cf_ids: set[str] = set()
+            for container in (db.get("mods", {}), db.get("packs", {})):
+                for rec in container.values():
+                    if rec.get("source") == "curseforge" and rec.get("project_id"):
+                        if not rec.get("icon_url") or not rec.get("slug") or not rec.get("project_url"):
+                            cf_ids.add(str(rec["project_id"]))
+
+            cf_map: dict[str, dict[str, Any]] = {}
+            if cf_ids:
+                def _fetch_cf_proj(pid: str) -> tuple[str, dict[str, Any] | None]:
+                    try:
+                        data = self._cf_get(f"/mods/{pid}", req_timeout=8).get("data") or {}
+                        return pid, data if data.get("id") else None
+                    except Exception:
+                        return pid, None
+
+                with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+                    for pid, proj in pool.map(_fetch_cf_proj, sorted(cf_ids)):
+                        if proj:
+                            cf_map[pid] = proj
+
+            if cf_map:
+                for container in (db.get("mods", {}), db.get("packs", {})):
+                    for rec in container.values():
+                        if rec.get("source") == "curseforge":
+                            proj = cf_map.get(str(rec.get("project_id", "")))
+                            if proj:
+                                if proj.get("name"):
+                                    rec["project_name"] = proj["name"]
+                                if proj.get("slug"):
+                                    rec["slug"] = proj["slug"]
+                                web = (proj.get("links") or {}).get("websiteUrl")
+                                if web:
+                                    rec["project_url"] = web
+                                logo = proj.get("logo") or {}
+                                icon = logo.get("thumbnailUrl") or logo.get("url") or ""
+                                if icon:
+                                    rec["icon_url"] = icon
+                                authors = proj.get("authors") or []
+                                if authors and not rec.get("author"):
+                                    rec["author"] = authors[0].get("name", "")
+                                changed = True
+
+            if changed:
+                self.instance_mgr._save_mods_db(inst_dir, db)
+            self._enriched_done.add(instance_id)
+            return self.instance_mgr.list_installed_mods(instance_id)

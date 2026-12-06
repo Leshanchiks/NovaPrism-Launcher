@@ -53,7 +53,6 @@ def analyze_crash(mc_dir: Path, console_lines: list[str] | None = None) -> dict[
 
     issues: list[dict[str, Any]] = []
 
-    # 1. Missing Fabric/Quilt/Forge/NeoForge dependency
     for pat in (
         r"Mod\s+'([^']+)'\s+\([^)]+\)\s+requires\s+(?:any\s+version\s+of\s+)?([a-zA-Z0-9_\- ]+?)(?:,|!|\s+which)",
         r"Missing\s+or\s+unsupported\s+mandatory\s+dependencies:\s*[\r\n]+\s*Mod ID:\s*'([^']+)'",
@@ -73,7 +72,6 @@ def analyze_crash(mc_dir: Path, console_lines: list[str] | None = None) -> dict[
                     }
                 )
 
-    # 2. Wrong Java version (UnsupportedClassVersionError)
     m_java = re.search(
         r"UnsupportedClassVersionError:.*?class file version\s+(\d+)\.\d+",
         combined,
@@ -91,7 +89,6 @@ def analyze_crash(mc_dir: Path, console_lines: list[str] | None = None) -> dict[
             }
         )
 
-    # 3. OutOfMemoryError
     if "java.lang.OutOfMemoryError" in combined:
         issues.append(
             {
@@ -102,7 +99,6 @@ def analyze_crash(mc_dir: Path, console_lines: list[str] | None = None) -> dict[
             }
         )
 
-    # 4. Mixin / Mod crash culprit
     m_mixin = re.search(
         r"MixinApplyError:.*?from\s+([^\s:]+).*?(?:mod\s+([a-zA-Z0-9_\-]+))?",
         combined,
@@ -119,7 +115,6 @@ def analyze_crash(mc_dir: Path, console_lines: list[str] | None = None) -> dict[
             }
         )
 
-    # 5. GLFW / OpenGL / GPU driver
     if "GLFW error" in combined or "WGL: The driver does not appear to support OpenGL" in combined:
         issues.append(
             {
@@ -130,7 +125,6 @@ def analyze_crash(mc_dir: Path, console_lines: list[str] | None = None) -> dict[
             }
         )
 
-    # 6. Suspected mod from Forge/Fabric crash header
     m_suspect = re.search(r"Suspected Mods?:\s*([^\r\n]+)", combined, flags=re.IGNORECASE)
     if m_suspect and m_suspect.group(1).strip().lower() not in ("none", "unknown"):
         issues.append(
@@ -142,7 +136,6 @@ def analyze_crash(mc_dir: Path, console_lines: list[str] | None = None) -> dict[
             }
         )
 
-    # Deduplicate by title
     seen: set[str] = set()
     unique_issues = []
     for it in issues:

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import base64
 import configparser
 import json
 import os
 import re
 import shutil
 import time
+import tomllib
 import uuid
 import zipfile
 from pathlib import Path
@@ -16,7 +18,8 @@ from typing import Any, Callable
 import minecraft_launcher_lib as mll
 from PIL import Image
 
-from .config import INSTANCES_DIR, SHARED_MC_DIR, ensure_dirs, load_json, save_json
+from .config import INSTANCES_DIR, SHARED_MC_DIR, ensure_dirs, get_effective_language, load_json, load_settings, save_json
+from .options_preset import apply_game_options_to_instance, parse_options_txt_to_preset
 
 INSTANCE_META_FILE = ".nova_instance.json"
 MODS_META_FILE = ".nova_mods.json"
@@ -49,6 +52,82 @@ def _unique_dir_name(base_name: str) -> str:
     return candidate
 
 
+def _resolve_project_url(
+    source: str,
+    project_id: str,
+    slug: str = "",
+    stored_url: str = "",
+    project_type: str = "mod",
+) -> str:
+    if stored_url:
+        return str(stored_url)
+    src = (source or "").lower()
+    pid = str(project_id or "").strip()
+    sl = str(slug or "").strip()
+    if src == "modrinth" and (sl or pid):
+        mr_type = "resourcepack" if project_type == "resourcepack" else ("shader" if project_type == "shader" else "mod")
+        return f"https://modrinth.com/{mr_type}/{sl or pid}"
+    if src == "curseforge" and (sl or pid):
+        cf_sec = "texture-packs" if project_type == "resourcepack" else ("shaders" if project_type == "shader" else "mc-mods")
+        return f"https://www.curseforge.com/minecraft/{cf_sec}/{sl}" if sl else f"https://www.curseforge.com/projects/{pid}"
+    return ""
+
+
+def _read_jar_mod_meta(jar_path: Path) -> dict[str, str]:
+    """Read display name, version, and optional embedded icon from a mod JAR."""
+    info: dict[str, str] = {}
+    try:
+        with zipfile.ZipFile(jar_path, "r") as zf:
+            names = set(zf.namelist())
+            icon_entry = ""
+            if "fabric.mod.json" in names:
+                data = json.loads(zf.read("fabric.mod.json").decode("utf-8", errors="ignore"))
+                if data.get("name"):
+                    info["name"] = str(data["name"]).strip()
+                if data.get("version"):
+                    info["version"] = str(data["version"]).strip()
+                ic = data.get("icon")
+                if isinstance(ic, str):
+                    icon_entry = ic
+                elif isinstance(ic, dict) and ic:
+                    icon_entry = str(next(iter(ic.values())))
+            elif "quilt.mod.json" in names:
+                data = json.loads(zf.read("quilt.mod.json").decode("utf-8", errors="ignore"))
+                md = ((data.get("quilt_loader") or {}).get("metadata") or {})
+                if md.get("name"):
+                    info["name"] = str(md["name"]).strip()
+                ver = (data.get("quilt_loader") or {}).get("version")
+                if ver:
+                    info["version"] = str(ver).strip()
+                if isinstance(md.get("icon"), str):
+                    icon_entry = md["icon"]
+            else:
+                toml_name = "META-INF/neoforge.mods.toml" if "META-INF/neoforge.mods.toml" in names else (
+                    "META-INF/mods.toml" if "META-INF/mods.toml" in names else ""
+                )
+                if toml_name:
+                    parsed = tomllib.loads(zf.read(toml_name).decode("utf-8", errors="ignore"))
+                    mods = parsed.get("mods") or []
+                    if isinstance(mods, list) and mods and isinstance(mods[0], dict):
+                        m0 = mods[0]
+                        if m0.get("displayName"):
+                            info["name"] = str(m0["displayName"]).strip()
+                        v = str(m0.get("version") or "").strip()
+                        if v and v != "${file.jarVersion}":
+                            info["version"] = v
+                        if m0.get("logoFile"):
+                            icon_entry = str(m0["logoFile"]).lstrip("/")
+            if icon_entry:
+                icon_entry = icon_entry.lstrip("/")
+                if icon_entry in names:
+                    raw = zf.read(icon_entry)
+                    if 0 < len(raw) <= 256 * 1024 and icon_entry.lower().endswith(".png"):
+                        info["icon_url"] = "data:image/png;base64," + base64.b64encode(raw).decode("ascii")
+    except Exception:
+        pass
+    return info
+
+
 def _count_mods(mc_dir: Path) -> tuple[int, int]:
     mods_dir = mc_dir / "mods"
     if not mods_dir.exists():
@@ -62,6 +141,23 @@ def _count_mods(mc_dir: Path) -> tuple[int, int]:
             elif item.name.endswith(".jar.disabled"):
                 disabled += 1
     return enabled, disabled
+
+
+_JVM_PRESETS: dict[str, str] = {
+    "global": "",
+    "aikar": "-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200 -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:+AlwaysPreTouch -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1HeapRegionSize=8M -XX:G1ReservePercent=20",
+    "zgc": "-XX:+UseZGC -XX:+ZGenerational -XX:+AlwaysPreTouch -XX:+DisableExplicitGC",
+    "shenandoah": "-XX:+UseShenandoahGC -XX:ShenandoahGCMode=iu -XX:+AlwaysPreTouch",
+    "g1gc": "-XX:+UseG1GC -XX:+UnlockExperimentalVMOptions -XX:G1NewSizePercent=20 -XX:G1ReservePercent=20 -XX:MaxGCPauseMillis=50",
+    "lite": "-XX:+UseSerialGC -XX:MinHeapFreeRatio=5 -XX:MaxHeapFreeRatio=15",
+}
+
+
+def _resolve_preset_jvm_args(preset: dict[str, Any]) -> str:
+    mode = str(preset.get("jvm_preset") or "global").lower().strip()
+    if mode == "custom":
+        return str(preset.get("jvm_args") or "").strip()
+    return _JVM_PRESETS.get(mode, "")
 
 
 class InstanceManager:
@@ -146,16 +242,33 @@ class InstanceManager:
         self,
         name: str,
         mc_version: str,
-        loader: str = "vanilla",
+        loader: str | None = None,
         loader_version: str = "",
-        cover: str = "emerald",
-        icon: str = "prism",
+        cover: str | None = None,
+        icon: str | None = None,
         ram_mb: int | None = None,
         notes: str = "",
+        jvm_args: str | None = None,
+        window_width: int | None = None,
+        window_height: int | None = None,
+        auto_update_mods: bool | None = None,
     ) -> dict[str, Any]:
         clean_name = name.strip()
         if not clean_name:
             raise ValueError("Введите название сборки.")
+
+        settings = load_settings()
+        preset = settings.get("new_instance_preset") or {}
+        use_preset = bool(preset.get("enabled", True))
+
+        eff_loader = (loader if loader is not None else (preset.get("loader") if use_preset else "vanilla")) or "vanilla"
+        eff_cover = (cover if cover is not None else (preset.get("cover") if use_preset else "emerald")) or "emerald"
+        eff_icon = (icon if icon is not None else (preset.get("icon") if use_preset else "prism")) or "prism"
+        eff_ram = ram_mb if ram_mb is not None else (int(preset.get("ram_mb") or settings.get("default_ram_mb") or 4096) if use_preset else None)
+        eff_jvm = jvm_args if jvm_args is not None else (_resolve_preset_jvm_args(preset) if use_preset else "")
+        eff_w = window_width if window_width is not None else (int(preset.get("window_width") or 0) if use_preset else 0)
+        eff_h = window_height if window_height is not None else (int(preset.get("window_height") or 0) if use_preset else 0)
+        eff_auto_upd = auto_update_mods if auto_update_mods is not None else (bool(preset.get("auto_update_mods", True)) if use_preset else True)
 
         inst_id = _unique_dir_name(clean_name)
         inst_dir = INSTANCES_DIR / inst_id
@@ -163,32 +276,75 @@ class InstanceManager:
         for sub in ("mods", "resourcepacks", "shaderpacks", "config", "saves"):
             (mc_dir / sub).mkdir(parents=True, exist_ok=True)
 
-        # Link or keep shared assets/libraries cleanly handled at launch/install time via SHARED_MC_DIR
         meta = {
             "id": inst_id,
             "name": clean_name,
             "mc_version": mc_version.strip(),
-            "loader": loader.lower().strip() or "vanilla",
+            "loader": str(eff_loader).lower().strip() or "vanilla",
             "loader_version": loader_version.strip(),
             "installed_version_id": "",
-            "cover": cover if cover in COVER_PRESETS else "emerald",
-            "icon": icon or "cube",
-            "ram_mb": ram_mb,
-            "jvm_args": "",
+            "cover": eff_cover if eff_cover in COVER_PRESETS else "emerald",
+            "icon": eff_icon or "cube",
+            "ram_mb": eff_ram,
+            "jvm_args": eff_jvm,
             "java_path": "",
-            "auto_update_mods": True,
+            "window_width": eff_w if eff_w >= 640 else None,
+            "window_height": eff_h if eff_h >= 480 else None,
+            "auto_update_mods": eff_auto_upd,
             "notes": notes,
             "play_seconds": 0,
             "last_played": 0,
             "created_at": int(time.time()),
         }
         save_json(inst_dir / INSTANCE_META_FILE, meta)
-        save_json(inst_dir / MODS_META_FILE, {"mods": {}})
+        save_json(inst_dir / MODS_META_FILE, {"mods": {}, "packs": {}})
+        if use_preset:
+            apply_game_options_to_instance(
+                mc_dir,
+                preset.get("game_options"),
+                mc_version=mc_version.strip(),
+                ui_language=get_effective_language(settings),
+            )
         return self._read_meta(inst_dir)
+
+    def apply_preset_to_all_instances(self) -> int:
+        """Apply current new_instance_preset values and options.txt defaults to all existing instances."""
+        settings = load_settings()
+        preset = settings.get("new_instance_preset") or {}
+        ui_lang = get_effective_language(settings)
+        game_opts = preset.get("game_options")
+        updates = {
+            "ram_mb": int(preset.get("ram_mb") or settings.get("default_ram_mb") or 4096),
+            "jvm_args": _resolve_preset_jvm_args(preset),
+            "window_width": int(preset.get("window_width") or settings.get("window_width") or 1280),
+            "window_height": int(preset.get("window_height") or settings.get("window_height") or 720),
+            "auto_update_mods": bool(preset.get("auto_update_mods", True)),
+        }
+        count = 0
+        for inst in self.list_instances():
+            self.update_instance(inst["id"], updates)
+            if isinstance(game_opts, dict) and game_opts.get("enabled", True):
+                apply_game_options_to_instance(
+                    self.get_mc_dir(inst["id"]),
+                    game_opts,
+                    mc_version=inst.get("mc_version", ""),
+                    ui_language=ui_lang,
+                )
+            count += 1
+        return count
+
+    def import_options_preset_from_instance(self, instance_id: str) -> dict[str, Any]:
+        """Extract options.txt from an existing instance and save as the global preset game_options."""
+        mc_dir = self.get_mc_dir(instance_id)
+        parsed = parse_options_txt_to_preset(mc_dir)
+        return save_settings({"new_instance_preset": {"game_options": parsed}})
 
     def update_instance(self, instance_id: str, updates: dict[str, Any]) -> dict[str, Any]:
         inst_dir = self._instance_path(instance_id)
         meta = load_json(inst_dir / INSTANCE_META_FILE, {})
+        prev_mc = meta.get("mc_version", "")
+        prev_loader = (meta.get("loader") or "vanilla").lower()
+        prev_loader_ver = meta.get("loader_version") or ""
         allowed_keys = {
             "name",
             "mc_version",
@@ -200,6 +356,8 @@ class InstanceManager:
             "ram_mb",
             "jvm_args",
             "java_path",
+            "window_width",
+            "window_height",
             "auto_update_mods",
             "notes",
             "play_seconds",
@@ -207,7 +365,31 @@ class InstanceManager:
         }
         for key, value in updates.items():
             if key in allowed_keys:
-                meta[key] = value
+                if key == "loader":
+                    meta[key] = str(value or "vanilla").lower().strip() or "vanilla"
+                elif key in ("mc_version", "loader_version"):
+                    meta[key] = str(value or "").strip()
+                else:
+                    meta[key] = value
+
+        new_loader = (meta.get("loader") or "vanilla").lower()
+        if new_loader == "vanilla":
+            meta["loader_version"] = ""
+
+        env_changed = (
+            meta.get("mc_version", "") != prev_mc
+            or new_loader != prev_loader
+            or (meta.get("loader_version") or "") != prev_loader_ver
+        )
+        if env_changed:
+            meta["installed_version_id"] = ""
+            if meta.get("mc_version", "") != prev_mc or new_loader != prev_loader:
+                db = self._load_mods_db(inst_dir)
+                for rec in (db.get("mods") or {}).values():
+                    if isinstance(rec, dict):
+                        rec["update_available"] = None
+                self._save_mods_db(inst_dir, db)
+
         save_json(inst_dir / INSTANCE_META_FILE, meta)
         return self._read_meta(inst_dir)
 
@@ -302,9 +484,11 @@ class InstanceManager:
     # ---- Installed Mods Management ----
 
     def _load_mods_db(self, inst_dir: Path) -> dict[str, Any]:
-        data = load_json(inst_dir / MODS_META_FILE, {"mods": {}})
-        if not isinstance(data, dict) or "mods" not in data:
-            return {"mods": {}}
+        data = load_json(inst_dir / MODS_META_FILE, {"mods": {}, "packs": {}})
+        if not isinstance(data, dict) or not isinstance(data.get("mods"), dict):
+            return {"mods": {}, "packs": {}}
+        if not isinstance(data.get("packs"), dict):
+            data["packs"] = {}
         return data
 
     def _save_mods_db(self, inst_dir: Path, data: dict[str, Any]) -> None:
@@ -316,7 +500,177 @@ class InstanceManager:
         db["mods"][filename] = record
         self._save_mods_db(inst_dir, db)
 
+    def record_installed_pack(self, instance_id: str, project_type: str, filename: str, record: dict[str, Any]) -> None:
+        inst_dir = self._instance_path(instance_id)
+        db = self._load_mods_db(inst_dir)
+        db["packs"][f"{project_type}:{filename}"] = record
+        self._save_mods_db(inst_dir, db)
+
+    def remove_pack_record(self, instance_id: str, project_type: str, filename: str) -> None:
+        inst_dir = self._instance_path(instance_id)
+        db = self._load_mods_db(inst_dir)
+        base = filename[: -len(".disabled")] if filename.endswith(".disabled") else filename
+        db["packs"].pop(f"{project_type}:{filename}", None)
+        db["packs"].pop(f"{project_type}:{base}", None)
+        self._save_mods_db(inst_dir, db)
+
+    def sync_prism_index(self, instance_id: str, force: bool = False) -> bool:
+        """Import metadata from Prism Launcher .index/*.pw.toml and jar manifests into .nova_mods.json."""
+        inst_dir = self._instance_path(instance_id)
+        mc_dir = self.get_mc_dir(instance_id)
+        db_file = inst_dir / MODS_META_FILE
+        db = self._load_mods_db(inst_dir)
+        changed = False
+
+        sections = (
+            ("mod", mc_dir / "mods", (".jar",)),
+            ("resourcepack", mc_dir / "resourcepacks", (".zip",)),
+            ("shader", mc_dir / "shaderpacks", (".zip",)),
+        )
+
+        # Fast skip when .index hasn't changed and db already populated
+        if not force and db_file.exists():
+            db_mtime = db_file.stat().st_mtime
+            needs = False
+            for ptype, folder, exts in sections:
+                idx_dir = folder / ".index"
+                if idx_dir.is_dir() and idx_dir.stat().st_mtime > db_mtime:
+                    needs = True
+                    break
+                if ptype == "mod" and folder.is_dir():
+                    mods_map = db.get("mods", {})
+                    for f in folder.iterdir():
+                        if not f.is_file():
+                            continue
+                        n = f.name
+                        base = n[: -len(".disabled")] if n.endswith(".disabled") else n
+                        if not any(base.endswith(ext) for ext in exts):
+                            continue
+                        if base not in mods_map and n not in mods_map:
+                            needs = True
+                            break
+                if needs:
+                    break
+            if not needs:
+                return False
+
+        for ptype, folder, exts in sections:
+            if not folder.is_dir():
+                continue
+            idx_dir = folder / ".index"
+            if idx_dir.is_dir():
+                for toml_path in idx_dir.glob("*.pw.toml"):
+                    try:
+                        parsed = tomllib.loads(toml_path.read_text(encoding="utf-8", errors="ignore"))
+                    except Exception:
+                        continue
+                    fname = str(parsed.get("filename") or "").strip()
+                    if not fname:
+                        continue
+                    if not ((folder / fname).exists() or (folder / f"{fname}.disabled").exists()):
+                        continue
+
+                    upd = parsed.get("update") or {}
+                    dl = parsed.get("download") or {}
+                    src = "local"
+                    pid = ""
+                    vid = ""
+                    if isinstance(upd.get("modrinth"), dict):
+                        src = "modrinth"
+                        pid = str(upd["modrinth"].get("mod-id") or "").strip()
+                        vid = str(upd["modrinth"].get("version") or "").strip()
+                    elif isinstance(upd.get("curseforge"), dict):
+                        src = "curseforge"
+                        pid = str(upd["curseforge"].get("project-id") or "").strip()
+                        vid = str(upd["curseforge"].get("file-id") or "").strip()
+
+                    pname = str(parsed.get("name") or "").strip()
+                    vnum = str(parsed.get("x-prismlauncher-version-number") or "").strip()
+                    sha1_val = str(dl.get("hash") or "").strip() if str(dl.get("hash-format") or "").lower() == "sha1" else ""
+
+                    if ptype == "mod":
+                        rec = dict(db["mods"].get(fname) or {})
+                        prev_rec = dict(rec)
+                        if not rec.get("source") or rec.get("source") == "local":
+                            rec["source"] = src
+                        if not rec.get("project_id") and pid:
+                            rec["project_id"] = pid
+                        if not rec.get("version_id") and vid:
+                            rec["version_id"] = vid
+                        if not rec.get("version_number") and vnum:
+                            rec["version_number"] = vnum
+                        raw_stem = fname.replace(".jar", "")
+                        if pname and (not rec.get("project_name") or rec.get("project_name") == raw_stem):
+                            rec["project_name"] = pname
+                        if not rec.get("sha1") and sha1_val:
+                            rec["sha1"] = sha1_val
+                        if not rec.get("project_url"):
+                            url = _resolve_project_url(rec.get("source", src), rec.get("project_id", pid), rec.get("slug", ""), "", "mod")
+                            if url:
+                                rec["project_url"] = url
+                        if rec != prev_rec:
+                            db["mods"][fname] = rec
+                            changed = True
+                    else:
+                        key = f"{ptype}:{fname}"
+                        rec = dict(db["packs"].get(key) or {})
+                        prev_rec = dict(rec)
+                        if not rec.get("source") or rec.get("source") == "local":
+                            rec["source"] = src
+                        if not rec.get("project_id") and pid:
+                            rec["project_id"] = pid
+                        if not rec.get("version_id") and vid:
+                            rec["version_id"] = vid
+                        if not rec.get("version_number") and vnum:
+                            rec["version_number"] = vnum
+                        if pname and not rec.get("project_name"):
+                            rec["project_name"] = pname
+                        if not rec.get("project_url"):
+                            url = _resolve_project_url(rec.get("source", src), rec.get("project_id", pid), rec.get("slug", ""), "", ptype)
+                            if url:
+                                rec["project_url"] = url
+                        if rec != prev_rec:
+                            db["packs"][key] = rec
+                            changed = True
+
+            if ptype == "mod":
+                for file in folder.iterdir():
+                    if not file.is_file():
+                        continue
+                    name = file.name
+                    if name.endswith(".jar"):
+                        base_name = name
+                    elif name.endswith(".jar.disabled"):
+                        base_name = name[: -len(".disabled")]
+                    else:
+                        continue
+                    rec = dict(db["mods"].get(base_name) or db["mods"].get(name) or {})
+                    if not rec.get("project_name") or (rec.get("source", "local") == "local" and not rec.get("_jar_scanned")):
+                        jar_meta = _read_jar_mod_meta(file)
+                        prev_rec = dict(rec)
+                        if not rec.get("source"):
+                            rec["source"] = "local"
+                        if jar_meta.get("name") and (not rec.get("project_name") or rec.get("project_name") == base_name.replace(".jar", "")):
+                            rec["project_name"] = jar_meta["name"]
+                        if jar_meta.get("version") and not rec.get("version_number"):
+                            rec["version_number"] = jar_meta["version"]
+                        if jar_meta.get("icon_url") and not rec.get("icon_url"):
+                            rec["icon_url"] = jar_meta["icon_url"]
+                        rec["_jar_scanned"] = True
+                        if rec != prev_rec:
+                            db["mods"][base_name] = rec
+                            changed = True
+
+        if changed or not db_file.exists():
+            self._save_mods_db(inst_dir, db)
+        return changed
+
+    def get_pack_records(self, instance_id: str) -> dict[str, dict[str, Any]]:
+        inst_dir = self._instance_path(instance_id)
+        return self._load_mods_db(inst_dir).get("packs", {})
+
     def list_installed_mods(self, instance_id: str) -> list[dict[str, Any]]:
+        self.sync_prism_index(instance_id)
         inst_dir = self._instance_path(instance_id)
         mc_dir = self.get_mc_dir(instance_id)
         mods_dir = mc_dir / "mods"
@@ -338,6 +692,10 @@ class InstanceManager:
                 continue
 
             meta = db.get(base_name) or db.get(name) or {}
+            src = meta.get("source", "local")
+            pid = meta.get("project_id", "")
+            slug = meta.get("slug", "")
+            proj_url = _resolve_project_url(src, pid, slug, meta.get("project_url", ""), "mod")
             stat = file.stat()
             results.append(
                 {
@@ -346,8 +704,10 @@ class InstanceManager:
                     "enabled": enabled,
                     "size_bytes": stat.st_size,
                     "modified_at": int(stat.st_mtime),
-                    "source": meta.get("source", "local"),
-                    "project_id": meta.get("project_id", ""),
+                    "source": src,
+                    "project_id": pid,
+                    "slug": slug,
+                    "project_url": proj_url,
                     "project_name": meta.get("project_name") or base_name.replace(".jar", ""),
                     "version_id": meta.get("version_id", ""),
                     "version_number": meta.get("version_number", ""),
@@ -391,6 +751,42 @@ class InstanceManager:
         self._save_mods_db(inst_dir, db)
         return self.list_installed_mods(instance_id)
 
+    def list_installed_catalog(self, instance_id: str) -> list[dict[str, Any]]:
+        """Return all installed mods, resourcepacks, and shaderpacks for catalog matching."""
+        items: list[dict[str, Any]] = []
+        for m in self.list_installed_mods(instance_id):
+            row = dict(m)
+            row["project_type"] = "mod"
+            items.append(row)
+
+        inst_dir = self._instance_path(instance_id)
+        mc_dir = self.get_mc_dir(instance_id)
+        packs_db = self._load_mods_db(inst_dir).get("packs", {})
+        for project_type, folder in (("resourcepack", "resourcepacks"), ("shader", "shaderpacks")):
+            pdir = mc_dir / folder
+            if not pdir.exists():
+                continue
+            for entry in sorted(pdir.iterdir(), key=lambda p: p.name.lower()):
+                name = entry.name
+                enabled = not name.endswith(".disabled")
+                base_name = name[: -len(".disabled")] if not enabled else name
+                meta = packs_db.get(f"{project_type}:{base_name}") or packs_db.get(f"{project_type}:{name}") or {}
+                items.append(
+                    {
+                        "project_type": project_type,
+                        "filename": name,
+                        "base_filename": base_name,
+                        "enabled": enabled,
+                        "source": meta.get("source", "local"),
+                        "project_id": meta.get("project_id", ""),
+                        "slug": meta.get("slug", ""),
+                        "project_name": meta.get("project_name") or entry.stem.replace(".disabled", ""),
+                        "version_id": meta.get("version_id", ""),
+                        "version_number": meta.get("version_number", ""),
+                    }
+                )
+        return items
+
     # ---- .mrpack & Prism Launcher Importer ----
 
     def import_mrpack(
@@ -398,8 +794,11 @@ class InstanceManager:
         mrpack_path: str,
         custom_name: str | None = None,
         progress_cb: Callable[[str, int, int], None] | None = None,
+        cancel_event: Any = None,
     ) -> dict[str, Any]:
         """Install a Modrinth .mrpack file into a brand new instance."""
+        if cancel_event is not None and cancel_event.is_set():
+            raise InterruptedError("Импорт модпака прерван.")
         pack = Path(mrpack_path)
         if not pack.exists():
             raise ValueError("Файл .mrpack не найден.")
@@ -418,6 +817,9 @@ class InstanceManager:
                 loader_version = deps[candidate]
                 break
 
+        if cancel_event is not None and cancel_event.is_set():
+            raise InterruptedError("Импорт модпака прерван.")
+
         inst_name = (custom_name or info.get("name") or pack.stem).strip()
         instance = self.create_instance(
             name=inst_name,
@@ -430,29 +832,40 @@ class InstanceManager:
         )
         mc_dir = self.get_mc_dir(instance["id"])
 
-        # Prepare shared assets/libraries symlinks or install directly to shared+instance
-        # Use minecraft_launcher_lib.mrpack.install_mrpack into mc_dir
         state = {"max": 100}
 
         def set_status(text: str) -> None:
+            if cancel_event is not None and cancel_event.is_set():
+                raise InterruptedError("Импорт модпака прерван.")
             if progress_cb:
                 progress_cb(text, 0, state["max"])
 
         def set_progress(val: int) -> None:
+            if cancel_event is not None and cancel_event.is_set():
+                raise InterruptedError("Импорт модпака прерван.")
             if progress_cb:
                 progress_cb("", val, state["max"])
 
         def set_max(val: int) -> None:
+            if cancel_event is not None and cancel_event.is_set():
+                raise InterruptedError("Импорт модпака прерван.")
             state["max"] = max(1, val)
 
-        mll.mrpack.install_mrpack(
-            str(pack),
-            str(mc_dir),
-            callback={"setStatus": set_status, "setProgress": set_progress, "setMax": set_max},
-        )
-        launch_ver = mll.mrpack.get_mrpack_launch_version(str(pack))
-        self.update_instance(instance["id"], {"installed_version_id": launch_ver})
-        return self.get_instance(instance["id"])
+        try:
+            mll.mrpack.install_mrpack(
+                str(pack),
+                str(mc_dir),
+                callback={"setStatus": set_status, "setProgress": set_progress, "setMax": set_max},
+            )
+            launch_ver = mll.mrpack.get_mrpack_launch_version(str(pack))
+            self.update_instance(instance["id"], {"installed_version_id": launch_ver})
+            return self.get_instance(instance["id"])
+        except InterruptedError:
+            try:
+                self.delete_instance(instance["id"])
+            except Exception:
+                pass
+            raise
 
     def detect_prism_instances(self) -> list[dict[str, Any]]:
         """Scan %APPDATA%/PrismLauncher/instances (read-only) to offer optional one-click import."""
@@ -552,6 +965,7 @@ class InstanceManager:
             elif s.is_file():
                 shutil.copy2(s, d)
 
+        self.sync_prism_index(new_inst["id"], force=True)
         return self.get_instance(new_inst["id"])
 
     def export_mrpack(self, instance_id: str, dest_path: str) -> str:

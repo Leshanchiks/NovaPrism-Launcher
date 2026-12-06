@@ -7,6 +7,7 @@ const state = {
   instances: [],
   mcVersions: [],
   runningInstances: [],
+  launchingInstances: [],
   logs: [],
   filters: {
     instanceSearch: "",
@@ -25,6 +26,7 @@ const state = {
   newPresetCover: "violet",
   newPresetIcon: "prism",
   lastModItems: [],
+  targetInstalledCatalog: [],
   newInstCover: "emerald",
   newInstIcon: "prism",
   detailEditCover: "emerald",
@@ -40,6 +42,7 @@ const state = {
   updateDownloading: false,
   updateProgressPct: 0,
   activeTaskBusy: false,
+  activeTaskCancellable: false,
   gameSessionStartedAt: 0,
   gameTimerHandle: null,
 };
@@ -185,6 +188,65 @@ function closeModal(id) {
   document.getElementById(id).classList.add("hidden");
 }
 
+function _syncSegmentedSlider(segEl, instant = false) {
+  if (!segEl) return;
+  const active = segEl.querySelector(".seg-btn.active");
+  let slider = segEl.querySelector(":scope > .seg-slider");
+  if (!slider) {
+    slider = document.createElement("span");
+    slider.className = "seg-slider";
+    slider.setAttribute("aria-hidden", "true");
+    segEl.prepend(slider);
+    instant = true;
+  }
+  segEl.classList.add("has-slider");
+  if (!active || active.offsetWidth === 0) {
+    slider.style.opacity = "0";
+    return;
+  }
+  const applyPos = () => {
+    slider.style.opacity = "1";
+    slider.style.width = `${active.offsetWidth}px`;
+    slider.style.transform = `translate3d(${active.offsetLeft}px, 0, 0)`;
+  };
+  if (instant || document.body.dataset.anim === "off") {
+    slider.classList.add("no-anim");
+    applyPos();
+    void slider.offsetWidth;
+    slider.classList.remove("no-anim");
+  } else {
+    applyPos();
+  }
+}
+
+function _syncAllSegmentedSliders(instant = false) {
+  document.querySelectorAll(".segmented").forEach((seg) => _syncSegmentedSlider(seg, instant));
+}
+
+function _syncRangeFill(el) {
+  if (!el) return;
+  const min = Number(el.min || 0);
+  const max = Number(el.max || 100);
+  const val = Number(el.value || 0);
+  const pct = max > min ? Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100)) : 0;
+  el.style.setProperty("--range-pct", `${pct.toFixed(1)}%`);
+}
+
+function _syncAllRangeFills(root = document) {
+  root.querySelectorAll('input[type="range"]').forEach(_syncRangeFill);
+}
+
+document.addEventListener("input", (ev) => {
+  if (ev.target?.matches?.('input[type="range"]')) {
+    _syncRangeFill(ev.target);
+  }
+});
+
+window.addEventListener("resize", () => _syncAllSegmentedSliders(true));
+if (document.fonts && document.fonts.ready) {
+  document.fonts.ready.then(() => _syncAllSegmentedSliders(true));
+}
+
 function switchView(viewName) {
   document.querySelectorAll(".nav-item").forEach((b) => {
     b.classList.toggle("active", b.dataset.view === viewName);
@@ -192,6 +254,9 @@ function switchView(viewName) {
   document.querySelectorAll(".view").forEach((v) => {
     v.classList.toggle("active", v.id === `view-${viewName}`);
   });
+  _syncAllSegmentedSliders(true);
+  _syncAllRangeFills();
+  requestAnimationFrame(() => _syncAllSegmentedSliders(true));
 }
 
 // ---- Events pushed from Python ----
@@ -212,6 +277,7 @@ function renderGlobalTopPill() {
   const bar = document.getElementById("global-task-bar");
   const dot = document.getElementById("global-run-dot");
   const actions = document.getElementById("global-game-actions");
+  const cancelBtn = document.getElementById("btn-pill-cancel-task");
   if (!pill || !txt) return;
 
   if (state.activeTaskBusy) {
@@ -220,8 +286,15 @@ function renderGlobalTopPill() {
     bar?.classList.remove("hidden");
     dot?.classList.add("hidden");
     actions?.classList.add("hidden");
+    if (cancelBtn) {
+      cancelBtn.classList.toggle("hidden", !state.activeTaskCancellable);
+      const lbl = document.getElementById("lbl-pill-cancel");
+      if (lbl) lbl.textContent = _isEn() ? "Cancel" : "Прервать";
+    }
     return;
   }
+
+  cancelBtn?.classList.add("hidden");
 
   const runningId = state.runningInstances?.[0];
   if (runningId) {
@@ -261,15 +334,17 @@ function renderGlobalTopPill() {
   pill.classList.remove("running-mode");
 }
 
-window.novaOnProgress = function (status, progress, max) {
+window.novaOnProgress = function (status, progress, max, cancellable = false) {
   const txt = document.getElementById("global-task-text");
   const fill = document.getElementById("global-task-bar-fill");
   if (!status && progress === 0 && max === 0) {
     state.activeTaskBusy = false;
+    state.activeTaskCancellable = false;
     renderGlobalTopPill();
     return;
   }
   state.activeTaskBusy = true;
+  state.activeTaskCancellable = !!cancellable;
   if (status && txt) txt.textContent = status;
   const pct = max > 0 ? Math.min(100, Math.round((progress / max) * 100)) : 25;
   if (fill) fill.style.width = `${pct}%`;
@@ -293,12 +368,16 @@ window.novaOnLog = function (line) {
   }
 };
 
-window.novaOnInstancesUpdated = function (instances, runningIds) {
+window.novaOnInstancesUpdated = function (instances, runningIds, launchingIds = null) {
   state.instances = instances || state.instances;
   state.runningInstances = runningIds || state.runningInstances;
+  if (Array.isArray(launchingIds)) state.launchingInstances = launchingIds;
   renderInstances();
   renderTargetInstanceSelect();
   updateRunningBadge();
+  if (document.getElementById("view-mods")?.classList.contains("active") && state.lastModItems.length) {
+    refreshTargetInstalledCatalog().then(() => renderModResults(state.lastModItems));
+  }
 };
 
 window.novaOnAccountsUpdated = function (payload) {
@@ -557,6 +636,8 @@ function renderInstances() {
   if (state.instances.length > 0) {
     const hero = state.instances[0];
     const isRunning = state.runningInstances.includes(hero.id);
+    const isLaunching = state.launchingInstances.includes(hero.id);
+    const en = _isEn();
     heroBox.innerHTML = `
       <div class="hero-card">
         ${instAmbientHtml(hero)}
@@ -566,7 +647,7 @@ function renderInstances() {
             ${instIconHtml(hero)}
           </div>
           <div>
-            <div class="hero-kicker">${hero.last_played ? "Недавняя сборка" : "Готово к запуску"}</div>
+            <div class="hero-kicker">${isLaunching ? (en ? "Preparing launch..." : "Подготовка / установка...") : (hero.last_played ? "Недавняя сборка" : "Готово к запуску")}</div>
             <div class="hero-title">${escapeHtml(hero.name)}</div>
             <div class="hero-meta">
               <span class="loader-badge">${escapeHtml(hero.loader.toUpperCase())}</span>
@@ -581,7 +662,9 @@ function renderInstances() {
           ${
             isRunning
               ? `<button class="btn btn-danger btn-play-hero" onclick="window.stopGame('${escapeHtml(hero.id)}')">${UI_ICONS.stop} Остановить</button>`
-              : `<button class="btn btn-primary btn-play-hero" onclick="window.playInstance('${escapeHtml(hero.id)}')">${UI_ICONS.play} Играть</button>`
+              : isLaunching
+                ? `<button class="btn btn-danger-soft btn-play-hero" onclick="window.cancelInstanceLaunch('${escapeHtml(hero.id)}')">✕ ${en ? "Cancel" : "Прервать"}</button>`
+                : `<button class="btn btn-primary btn-play-hero" onclick="window.playInstance('${escapeHtml(hero.id)}')">${UI_ICONS.play} Играть</button>`
           }
         </div>
       </div>`;
@@ -600,9 +683,11 @@ function renderInstances() {
     return;
   }
 
+  const en = _isEn();
   grid.innerHTML = filtered
     .map((inst, idx) => {
       const isRunning = state.runningInstances.includes(inst.id);
+      const isLaunching = state.launchingInstances.includes(inst.id);
       return `
       <div class="instance-card" style="--i:${Math.min(idx, 12)}">
         ${instAmbientHtml(inst)}
@@ -623,7 +708,9 @@ function renderInstances() {
             ${
               isRunning
                 ? `<button class="btn btn-danger btn-sm btn-play" onclick="window.stopGame('${escapeHtml(inst.id)}')">${UI_ICONS.stop} Стоп</button>`
-                : `<button class="btn btn-primary btn-sm btn-play" onclick="window.playInstance('${escapeHtml(inst.id)}')">${UI_ICONS.play} Играть</button>`
+                : isLaunching
+                  ? `<button class="btn btn-danger-soft btn-sm btn-play" onclick="window.cancelInstanceLaunch('${escapeHtml(inst.id)}')">✕ ${en ? "Cancel" : "Прервать"}</button>`
+                  : `<button class="btn btn-primary btn-sm btn-play" onclick="window.playInstance('${escapeHtml(inst.id)}')">${UI_ICONS.play} Играть</button>`
             }
             <button class="btn btn-glass btn-sm" onclick="window.openInstanceDetail('${escapeHtml(inst.id)}', 'mods')">Моды</button>
             <button class="btn btn-glass btn-sm" title="Настройки сборки" onclick="window.openInstanceDetail('${escapeHtml(inst.id)}', 'settings')">${UI_ICONS.gear}</button>
@@ -725,6 +812,14 @@ function renderTargetInstanceSelect() {
     "Нет сборок"
   );
   syncModFiltersWithTarget();
+  const impSel = document.getElementById("preset-import-inst-select");
+  if (impSel) {
+    const prevImp = impSel.value;
+    impSel.innerHTML = state.instances
+      .map((i) => `<option value="${escapeHtml(i.id)}">${escapeHtml(i.name)} (${escapeHtml(i.mc_version)})</option>`)
+      .join("");
+    if (prevImp && state.instances.some((i) => i.id === prevImp)) impSel.value = prevImp;
+  }
 }
 
 function syncModFiltersWithTarget() {
@@ -756,10 +851,20 @@ function updateRunningBadge() {
 window.playInstance = async (id, quickWorld = "", quickServer = "") => {
   try {
     state.lastLaunchInstanceId = id;
-    await api().launch_instance(id, quickWorld, quickServer);
+    const ok = await api().launch_instance(id, quickWorld, quickServer);
+    if (!ok) return;
     if (quickWorld) showToast(`Быстрый вход в мир «${quickWorld}»`, "info");
     else if (quickServer) showToast(`Подключение к ${quickServer}`, "info");
     else showToast("Запуск Minecraft начат", "info");
+  } catch (e) {
+    showToast(String(e), "error");
+  }
+};
+
+window.cancelInstanceLaunch = async (id) => {
+  if (!id) return;
+  try {
+    await api().cancel_instance_launch(id);
   } catch (e) {
     showToast(String(e), "error");
   }
@@ -786,6 +891,51 @@ window.restartGame = async (id) => {
 
 // ---- Instance Detail & Installed Mods / Auto-Updater ----
 
+let _detailLoaderVerReq = 0;
+async function refreshDetailLoaderVersions(preferredVer = "") {
+  const loaderSel = document.getElementById("detail-edit-loader");
+  const mcSel = document.getElementById("detail-edit-mc");
+  const field = document.getElementById("detail-edit-loader-ver-field");
+  const verSel = document.getElementById("detail-edit-loader-ver");
+  if (!loaderSel || !mcSel || !field || !verSel) return;
+
+  const loader = (loaderSel.value || "vanilla").toLowerCase();
+  const mc = mcSel.value || "";
+  if (loader === "vanilla") {
+    field.classList.add("hidden");
+    verSel.innerHTML = `<option value="">Нет</option>`;
+    return;
+  }
+
+  field.classList.remove("hidden");
+  verSel.innerHTML = `<option value="">Загрузка версий...</option>`;
+  const reqId = ++_detailLoaderVerReq;
+  try {
+    const vers = (await api().get_loader_versions(loader, mc)) || [];
+    if (reqId !== _detailLoaderVerReq) return;
+    if (!vers.length) {
+      verSel.innerHTML = preferredVer
+        ? `<option value="${escapeHtml(preferredVer)}">${escapeHtml(preferredVer)} (Текущая)</option>`
+        : `<option value="">Нет доступных версий</option>`;
+      return;
+    }
+    const list = [...vers];
+    if (preferredVer && !list.includes(preferredVer)) list.unshift(preferredVer);
+    verSel.innerHTML = list
+      .map((v, i) => {
+        const tag = v === preferredVer ? " (Текущая)" : (i === 0 ? " (Рекомендуемая)" : "");
+        return `<option value="${escapeHtml(v)}">${escapeHtml(v)}${tag}</option>`;
+      })
+      .join("");
+    if (preferredVer) verSel.value = preferredVer;
+  } catch (e) {
+    if (reqId !== _detailLoaderVerReq) return;
+    verSel.innerHTML = preferredVer
+      ? `<option value="${escapeHtml(preferredVer)}">${escapeHtml(preferredVer)}</option>`
+      : `<option value="">Последняя стабильная</option>`;
+  }
+}
+
 window.openInstanceDetail = async (id, initialTab = "mods") => {
   state.detailInstanceId = id;
   const inst = state.instances.find((i) => i.id === id);
@@ -799,8 +949,26 @@ window.openInstanceDetail = async (id, initialTab = "mods") => {
   const ram = inst.ram_mb || state.settings.default_ram_mb || 4096;
   document.getElementById("detail-edit-ram").value = ram;
   document.getElementById("detail-ram-val").textContent = `${ram} MB`;
+  _syncRangeFill(document.getElementById("detail-edit-ram"));
   document.getElementById("detail-edit-jvm").value = inst.jvm_args || "";
+  document.getElementById("detail-edit-w").value = inst.window_width || state.settings.window_width || 1280;
+  document.getElementById("detail-edit-h").value = inst.window_height || state.settings.window_height || 720;
   document.getElementById("detail-edit-autoupdate").checked = inst.auto_update_mods !== false;
+
+  const mcSel = document.getElementById("detail-edit-mc");
+  const loaderSel = document.getElementById("detail-edit-loader");
+  if (mcSel) {
+    const verIds = (state.mcVersions || []).map((v) => v.id);
+    if (inst.mc_version && !verIds.includes(inst.mc_version)) verIds.unshift(inst.mc_version);
+    mcSel.innerHTML = verIds.map((v) => `<option value="${escapeHtml(v)}">${escapeHtml(v)}</option>`).join("");
+    mcSel.value = inst.mc_version || "";
+    mcSel.onchange = () => refreshDetailLoaderVersions("");
+  }
+  if (loaderSel) {
+    loaderSel.value = (inst.loader || "vanilla").toLowerCase();
+    loaderSel.onchange = () => refreshDetailLoaderVersions("");
+  }
+  refreshDetailLoaderVersions(inst.loader_version || "");
 
   state.detailEditCover = inst.cover || "emerald";
   state.detailEditIcon = inst.custom_icon_url ? "custom" : (inst.icon || "prism");
@@ -991,6 +1159,7 @@ async function refreshDetailPacks() {
           </div>
         </div>
         <div class="header-actions" style="gap:8px">
+          ${p.project_url ? `<button type="button" class="btn btn-glass btn-sm" onclick="window.openModWebsite('${escapeHtml(p.project_url)}')" title="Открыть страницу на сайте">↗ Сайт</button>` : ""}
           <label class="switch" title="Вкл / Выкл">
             <input type="checkbox" ${p.enabled ? "checked" : ""} onchange="window.toggleDetailPack('${escapeHtml(p.filename)}')" />
             <span class="slider"></span>
@@ -1050,11 +1219,35 @@ window.openScreenshotLightbox = (idx) => {
   openModal("modal-screenshot-view");
 };
 
+window.openModWebsite = (url) => {
+  const target = String(url || "").trim();
+  if (!target) return;
+  api()?.open_external_url(target);
+};
+
 async function refreshDetailMods() {
-  if (!state.detailInstanceId) return;
-  const list = await api().list_installed_mods(state.detailInstanceId);
+  const instId = state.detailInstanceId;
+  if (!instId) return;
+  const list = await api().list_installed_mods(instId);
   state.detailMods = list || [];
   renderDetailMods();
+
+  const needsEnrich = (state.detailMods || []).some(
+    (m) => m.source === "local" || !m.icon_url || !m.project_url
+  );
+  if (needsEnrich && !state._enrichedInstances?.has(instId) && api()?.enrich_instance_mods) {
+    if (!state._enrichedInstances) state._enrichedInstances = new Set();
+    state._enrichedInstances.add(instId);
+    api()
+      .enrich_instance_mods(instId, false)
+      .then((enriched) => {
+        if (state.detailInstanceId === instId && Array.isArray(enriched)) {
+          state.detailMods = enriched;
+          renderDetailMods();
+        }
+      })
+      .catch(() => {});
+  }
 }
 
 function renderDetailMods() {
@@ -1077,29 +1270,144 @@ function renderDetailMods() {
   container.innerHTML = items
     .map((m) => {
       const upd = m.update_available;
+      const canOpenDetail = !!m.project_id && (m.source === "modrinth" || m.source === "curseforge");
       return `
-      <div class="installed-mod-row ${m.enabled ? "" : "disabled"}">
-        <div class="im-left">
-          ${m.icon_url ? `<img class="im-icon" src="${escapeHtml(m.icon_url)}" alt="" onerror="this.src='assets/novaprism.svg'"/>` : `<img class="im-icon" src="assets/novaprism.svg" alt=""/>`}
-          <div style="min-width:0">
-            <div class="im-name">${escapeHtml(m.project_name)}</div>
-            <div class="im-sub">
-              <span class="source-pill ${escapeHtml(m.source)}">${escapeHtml(m.source)}</span>
-              <span>${escapeHtml(m.version_number || m.filename)}</span>
-              ${upd ? `<span class="update-badge">→ ${escapeHtml(upd.version_number)}</span>` : ""}
+      <div class="installed-mod-card ${m.enabled ? "" : "disabled"}" data-filename="${escapeHtml(m.filename)}" data-src="${escapeHtml(m.source)}" data-pid="${escapeHtml(m.project_id || "")}" data-url="${escapeHtml(m.project_url || "")}">
+        <div class="installed-mod-row ${m.enabled ? "" : "disabled"}">
+          <div class="im-left">
+            <img class="im-icon" src="${escapeHtml(m.icon_url || "assets/novaprism.svg")}" alt="" onerror="this.src='assets/novaprism.svg'"/>
+            <div style="min-width:0">
+              <div class="im-name ${canOpenDetail ? "is-clickable" : ""}" ${canOpenDetail ? 'title="Открыть страницу мода в лаунчере"' : ""}>${escapeHtml(m.project_name)}</div>
+              <div class="im-sub">
+                <span class="source-pill ${escapeHtml(m.source)}">${escapeHtml(m.source)}</span>
+                <span>${escapeHtml(m.version_number || m.filename)}</span>
+                ${upd ? `<span class="update-badge">→ ${escapeHtml(upd.version_number)}</span>` : ""}
+              </div>
             </div>
           </div>
+          <div class="header-actions">
+            ${m.project_url ? `<button type="button" class="btn btn-glass btn-sm mod-site-btn" title="Открыть страницу мода на сайте">↗ Сайт</button>` : ""}
+            <button type="button" class="btn btn-glass btn-sm mod-ver-btn" title="Сменить версию мода">⇄ Версия</button>
+            <label class="switch" title="Вкл / Выкл мод">
+              <input type="checkbox" class="mod-toggle-chk" ${m.enabled ? "checked" : ""} />
+              <span class="slider"></span>
+            </label>
+            <button type="button" class="btn btn-danger btn-sm mod-del-btn">✕</button>
+          </div>
         </div>
-        <div class="header-actions">
-          <label class="switch" title="Вкл / Выкл мод">
-            <input type="checkbox" ${m.enabled ? "checked" : ""} onchange="window.toggleInstalledMod('${escapeHtml(m.filename)}')" />
-            <span class="slider"></span>
-          </label>
-          <button class="btn btn-danger btn-sm" onclick="window.deleteInstalledMod('${escapeHtml(m.filename)}')">✕</button>
-        </div>
+        <div class="mod-ver-drawer hidden"></div>
       </div>`;
     })
     .join("");
+
+  container.querySelectorAll(".installed-mod-card").forEach((card) => {
+    const filename = card.dataset.filename || "";
+    const siteBtn = card.querySelector(".mod-site-btn");
+    const nameEl = card.querySelector(".im-name.is-clickable");
+    const verBtn = card.querySelector(".mod-ver-btn");
+    const chk = card.querySelector(".mod-toggle-chk");
+    const delBtn = card.querySelector(".mod-del-btn");
+    const drawer = card.querySelector(".mod-ver-drawer");
+
+    if (siteBtn) siteBtn.onclick = () => window.openModWebsite(card.dataset.url || "");
+    if (nameEl) {
+      nameEl.onclick = () => {
+        const src = card.dataset.src;
+        const pid = card.dataset.pid;
+        if (src && pid) window.openModDetail(src, pid, "mod", null, state.detailInstanceId);
+      };
+    }
+    if (chk) chk.onchange = () => window.toggleInstalledMod(filename);
+    if (delBtn) delBtn.onclick = () => window.deleteInstalledMod(filename);
+    if (verBtn && drawer) {
+      const loadVersions = async (includeAllMc = false) => {
+        drawer.classList.remove("hidden");
+        verBtn.classList.add("is-open");
+        drawer.innerHTML = `<span class="muted">Загрузка версий...</span>`;
+        try {
+          const data = await api().get_installed_mod_versions(state.detailInstanceId, filename, includeAllMc);
+          const vers = data.versions || [];
+          if (!vers.length) {
+            drawer.innerHTML = `
+              <span class="muted" style="flex:1">Нет версий для ${escapeHtml(data.mc_version)} (${escapeHtml(data.loader)})</span>
+              <label class="preset-subtoggle mod-ver-allmc"><input type="checkbox" ${includeAllMc ? "checked" : ""} /><span>Все MC</span></label>`;
+            const allChk = drawer.querySelector(".mod-ver-allmc input");
+            if (allChk) allChk.onchange = (ev) => loadVersions(ev.target.checked);
+            return;
+          }
+          const curId = String(data.current_version_id || "");
+          drawer.innerHTML = `
+            <select class="mod-ver-select">${vers
+              .map((v) => {
+                const isCur = curId && String(v.id) === curId;
+                const tag = v.version_type && v.version_type !== "release" ? ` [${v.version_type}]` : "";
+                return `<option value="${escapeHtml(v.id)}" ${isCur ? "selected" : ""}>${isCur ? "✓ " : ""}${escapeHtml(v.version_number || v.name)}${escapeHtml(tag)}</option>`;
+              })
+              .join("")}</select>
+            <label class="preset-subtoggle mod-ver-allmc" title="Показать версии для всех версий Minecraft">
+              <input type="checkbox" ${data.all_mc_fallback ? "checked" : ""} />
+              <span>Все MC</span>
+            </label>
+            <button type="button" class="btn btn-primary btn-sm mod-ver-apply">Установить</button>`;
+          const allChk = drawer.querySelector(".mod-ver-allmc input");
+          if (allChk) allChk.onchange = (ev) => loadVersions(ev.target.checked);
+          const applyBtn = drawer.querySelector(".mod-ver-apply");
+          const sel = drawer.querySelector(".mod-ver-select");
+          if (applyBtn && sel) {
+            applyBtn.onclick = async () => {
+              const targetVerId = sel.value;
+              if (!targetVerId) return;
+              applyBtn.disabled = true;
+              applyBtn.textContent = "Установка...";
+              try {
+                const res = await api().switch_installed_mod_version(
+                  state.detailInstanceId,
+                  filename,
+                  data.source,
+                  data.project_id,
+                  targetVerId
+                );
+                if (res?.cancelled) {
+                  showToast("Смена версии прервана", "info");
+                  return;
+                }
+                state.detailMods = res.mods || (await api().list_installed_mods(state.detailInstanceId));
+                renderDetailMods();
+                state.instances = await api().list_instances();
+                renderInstances();
+                showToast(`Установлена новая версия ${res.installed || ""}`, "success");
+              } catch (err) {
+                showToast(String(err), "error");
+              } finally {
+                if (document.body.contains(applyBtn)) {
+                  applyBtn.disabled = false;
+                  applyBtn.textContent = "Установить";
+                }
+              }
+            };
+          }
+        } catch (err) {
+          drawer.innerHTML = `<span class="muted">${escapeHtml(String(err))}</span>`;
+        }
+      };
+
+      verBtn.onclick = () => {
+        const opening = drawer.classList.contains("hidden");
+        container.querySelectorAll(".mod-ver-drawer").forEach((d) => {
+          if (d !== drawer) d.classList.add("hidden");
+        });
+        container.querySelectorAll(".mod-ver-btn").forEach((b) => {
+          if (b !== verBtn) b.classList.remove("is-open");
+        });
+        if (!opening) {
+          drawer.classList.add("hidden");
+          verBtn.classList.remove("is-open");
+          return;
+        }
+        loadVersions(false);
+      };
+    }
+  });
 }
 
 window.toggleInstalledMod = async (filename) => {
@@ -1125,6 +1433,70 @@ function scheduleModSearch(resetPage = true) {
   _modSearchTimer = setTimeout(() => searchMods(resetPage), 200);
 }
 
+function _normCatalogKey(str) {
+  return String(str || "")
+    .replace(/\s*[\(\[].*?[\)\]]\s*/g, " ")
+    .toLowerCase()
+    .replace(/[^a-z0-9а-яё]/g, "");
+}
+
+async function refreshTargetInstalledCatalog(instanceIdOverride = null) {
+  const instId = instanceIdOverride || document.getElementById("mod-target-instance")?.value || state.instances[0]?.id || "";
+  if (!instId || !api()?.get_installed_catalog) {
+    state.targetInstalledCatalog = [];
+    return state.targetInstalledCatalog;
+  }
+  try {
+    state.targetInstalledCatalog = (await api().get_installed_catalog(instId)) || [];
+  } catch (_) {
+    state.targetInstalledCatalog = [];
+  }
+  return state.targetInstalledCatalog;
+}
+
+function findInstalledCatalogMatch(m) {
+  if (!m || m.project_type === "modpack") return null;
+  const ptype = m.project_type || "mod";
+  const items = state.targetInstalledCatalog || [];
+  if (!items.length) return null;
+
+  const candPairs = [];
+  if (m.sources) {
+    for (const [src, info] of Object.entries(m.sources)) {
+      if (info && info.id != null) candPairs.push([String(src), String(info.id), String(info.slug || "")]);
+    }
+  }
+  if (m.id != null) {
+    candPairs.push([String(m.source || ""), String(m.id), String(m.slug || "")]);
+  }
+
+  for (const item of items) {
+    if (item.project_type !== ptype) continue;
+    for (const [src, pid] of candPairs) {
+      if (item.project_id && String(item.project_id) === pid && (!src || !item.source || item.source === src)) {
+        return item;
+      }
+    }
+  }
+
+  // Fallback for locally added / manually dropped jars or packs without tracked project_id
+  const titleKey = _normCatalogKey(m.title);
+  const slugCandidates = candPairs.map((c) => c[2].toLowerCase()).filter(Boolean);
+  for (const item of items) {
+    if (item.project_type !== ptype || item.project_id) continue;
+    const itemNameKey = _normCatalogKey(item.project_name);
+    const stem = String(item.base_filename || "").replace(/\.(jar|zip)$/i, "").toLowerCase();
+    if (titleKey && itemNameKey && itemNameKey === titleKey) return item;
+    for (const sl of slugCandidates) {
+      if (!sl) continue;
+      if (stem === sl || (sl.length >= 4 && (stem.startsWith(`${sl}-`) || stem.startsWith(`${sl}_`)))) {
+        return item;
+      }
+    }
+  }
+  return null;
+}
+
 async function searchMods(resetPage = true) {
   if (resetPage) state.filters.modPage = 0;
   const grid = document.getElementById("mods-results-grid");
@@ -1133,17 +1505,20 @@ async function searchMods(resetPage = true) {
   grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><h3>Поиск модов...</h3><p>Запрашиваем Modrinth и CurseForge</p></div>`;
 
   try {
-    const res = await api().search_mods(
-      document.getElementById("mod-search-input").value.trim(),
-      state.filters.modSource,
-      document.getElementById("mod-type-select").value,
-      document.getElementById("mod-mc-version").value,
-      document.getElementById("mod-loader-select").value,
-      document.getElementById("mod-category-select").value,
-      document.getElementById("mod-sort-select").value,
-      state.filters.modPage * state.filters.modLimit,
-      state.filters.modLimit
-    );
+    const [res] = await Promise.all([
+      api().search_mods(
+        document.getElementById("mod-search-input").value.trim(),
+        state.filters.modSource,
+        document.getElementById("mod-type-select").value,
+        document.getElementById("mod-mc-version").value,
+        document.getElementById("mod-loader-select").value,
+        document.getElementById("mod-category-select").value,
+        document.getElementById("mod-sort-select").value,
+        state.filters.modPage * state.filters.modLimit,
+        state.filters.modLimit
+      ),
+      refreshTargetInstalledCatalog(),
+    ]);
     if (res.errors?.length) {
       if ((res.items || []).length > 0) {
         noticeEl.textContent = res.errors.join(" · ");
@@ -1172,26 +1547,37 @@ function renderModResults(items) {
     return;
   }
 
+  const en = _isEn();
   grid.innerHTML = items
     .map((m, idx) => {
       const srcs = m.available_sources || [m.source];
       const badges = srcs
         .map((s) => `<span class="source-pill ${escapeHtml(s)}">${escapeHtml(s)}</span>`)
         .join("");
+      const installed = findInstalledCatalogMatch(m);
+      const installedTag = installed
+        ? `<span class="installed-badge" title="${escapeHtml(installed.filename)}">✓ ${en ? "Installed" : "Установлено"}</span>`
+        : "";
+      const actionBtns = installed
+        ? `<button class="btn btn-glass btn-sm" onclick="event.stopPropagation(); window.openModCard(${idx})" title="${en ? "Choose version" : "Выбрать версию"}">${en ? "Version" : "Версия"}</button>
+           <button class="btn btn-danger-soft btn-sm" onclick="event.stopPropagation(); window.uninstallModCard(${idx})" title="${en ? "Remove from instance" : "Удалить из сборки"}">${en ? "Delete" : "Удалить"}</button>`
+        : `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation(); window.installModCard(${idx})">${en ? "Install" : "Установить"}</button>`;
+
       return `
-    <div class="mod-card" style="--i:${Math.min(idx, 14)}" onclick="window.openModCard(${idx})">
+    <div class="mod-card ${installed ? "is-installed" : ""}" style="--i:${Math.min(idx, 14)}" onclick="window.openModCard(${idx})">
       <img class="mod-icon" src="${escapeHtml(m.icon_url || "assets/novaprism.svg")}" alt="" onerror="this.src='assets/novaprism.svg'" />
       <div class="mod-card-body">
         <div class="mod-card-top">
           <div class="mod-title">${escapeHtml(m.title)}</div>
-          <div class="source-pills-row">${badges}</div>
+          <div class="source-pills-row">${installedTag}${badges}</div>
         </div>
         <div class="mod-desc">${escapeHtml(m.description)}</div>
         <div class="mod-card-foot">
           <span>by ${escapeHtml(m.author || "Unknown")} · ${UI_ICONS.download} ${formatNum(m.downloads)}</span>
           <div class="header-actions" style="gap:6px">
+            <button class="btn btn-glass btn-sm" onclick="event.stopPropagation(); window.openModCardSite(${idx})" title="${en ? "Open project website" : "Открыть страницу на сайте"}">↗ ${en ? "Site" : "Сайт"}</button>
             <button class="btn btn-glass btn-sm" onclick="event.stopPropagation(); window.addModToActivePreset(${idx})" title="Добавить в выбранный пресет">+ Пресет</button>
-            <button class="btn btn-primary btn-sm" onclick="event.stopPropagation(); window.installModCard(${idx})">Установить</button>
+            ${actionBtns}
           </div>
         </div>
       </div>
@@ -1199,6 +1585,33 @@ function renderModResults(items) {
     })
     .join("");
 }
+
+window.openModCardSite = (idx) => {
+  const m = state.lastModItems[idx];
+  if (!m) return;
+  const prefSrc = state.filters?.modSource;
+  const srcObj = (prefSrc && m.sources?.[prefSrc]) || (m.sources && Object.values(m.sources)[0]) || null;
+  const url = srcObj?.url || m.url || "";
+  if (url) window.openModWebsite(url);
+};
+
+window.uninstallModCard = async (idx) => {
+  const m = state.lastModItems[idx];
+  if (!m) return;
+  const installed = findInstalledCatalogMatch(m);
+  if (!installed) return;
+  const instId = document.getElementById("mod-target-instance").value || state.instances[0]?.id;
+  if (!instId) return;
+  try {
+    state.targetInstalledCatalog = await api().uninstall_catalog_item(instId, installed.project_type, installed.filename);
+    renderModResults(state.lastModItems);
+    state.instances = await api().list_instances();
+    renderInstances();
+    showToast(_isEn() ? `Removed ${m.title}` : `Удалено: ${m.title}`, "info");
+  } catch (e) {
+    showToast(String(e), "error");
+  }
+};
 
 window.installModCard = (idx) => {
   const m = state.lastModItems[idx];
@@ -1257,6 +1670,8 @@ window.addModToActivePreset = async (itemIdx) => {
     const updated = await api().add_mod_to_preset(presetId, {
       source: m.source,
       project_id: m.id,
+      slug: m.slug || "",
+      project_url: m.url || "",
       title: m.title,
       author: m.author || "",
       icon_url: m.icon_url || "",
@@ -1278,29 +1693,74 @@ window.quickInstallMod = async (source, projectId, projectType) => {
   const targetId = instId || state.instances[0]?.id || "";
   try {
     const res = await api().install_mod(targetId, source, projectId, null, projectType);
+    if (res?.cancelled) {
+      showToast(_isEn() ? "Installation cancelled" : "Установка прервана", "info");
+      return;
+    }
     const depsNote = res.dependencies?.length ? ` (+ зависимости: ${res.dependencies.join(", ")})` : "";
     showToast(`Установлено: ${res.installed}${depsNote}`, "success");
     state.instances = await api().list_instances();
     renderInstances();
+    await refreshTargetInstalledCatalog();
+    renderModResults(state.lastModItems);
   } catch (e) {
     showToast(String(e), "error");
   }
 };
 
-window.openModDetail = async (source, projectId, projectType, allSources = null) => {
-  const instId = document.getElementById("mod-target-instance").value;
+window.openModDetail = async (source, projectId, projectType, allSources = null, instanceIdOverride = null) => {
+  const instId = instanceIdOverride || document.getElementById("mod-target-instance").value || state.instances[0]?.id || "";
   const inst = state.instances.find((i) => i.id === instId);
   try {
     window.novaOnProgress("Загрузка описания...", 35, 100);
-    const details = await api().get_mod_details(
+    const [details] = await Promise.all([
+      api().get_mod_details(
+        source,
+        projectId,
+        inst ? inst.mc_version : document.getElementById("mod-mc-version").value,
+        inst ? inst.loader : document.getElementById("mod-loader-select").value
+      ),
+      refreshTargetInstalledCatalog(instId),
+    ]);
+    const matchedInstalled = findInstalledCatalogMatch({
+      id: projectId,
       source,
-      projectId,
-      inst ? inst.mc_version : document.getElementById("mod-mc-version").value,
-      inst ? inst.loader : document.getElementById("mod-loader-select").value
-    );
-    state.currentModDetail = { ...details, project_type: projectType || details.project_type, allSources };
+      slug: details.slug || "",
+      title: details.title || "",
+      project_type: projectType || details.project_type || "mod",
+      sources: allSources || { [source]: { id: String(projectId), slug: details.slug || "" } },
+    });
+    state.currentModDetail = {
+      ...details,
+      project_type: projectType || details.project_type,
+      allSources,
+      installedItem: matchedInstalled,
+      targetInstanceId: instId,
+    };
     document.getElementById("md-icon").src = details.icon_url || "assets/novaprism.svg";
     document.getElementById("md-title").textContent = details.title;
+    const openUrlBtn = document.getElementById("btn-md-open-url");
+    if (openUrlBtn) {
+      openUrlBtn.classList.toggle("hidden", !details.url);
+      openUrlBtn.onclick = () => window.openModWebsite(details.url);
+    }
+
+    const en = _isEn();
+    const instPill = document.getElementById("md-installed-pill");
+    const uninstBtn = document.getElementById("btn-md-uninstall");
+    const instBtn = document.getElementById("btn-md-install");
+    if (matchedInstalled) {
+      instPill.textContent = matchedInstalled.version_number
+        ? `✓ ${en ? "Installed" : "Установлено"} (${matchedInstalled.version_number})`
+        : `✓ ${en ? "Installed" : "Установлено"}`;
+      instPill.classList.remove("hidden");
+      uninstBtn?.classList.remove("hidden");
+      if (instBtn) instBtn.textContent = en ? "Switch Version" : "Сменить версию";
+    } else {
+      instPill?.classList.add("hidden");
+      uninstBtn?.classList.add("hidden");
+      if (instBtn) instBtn.textContent = en ? "Install to Instance" : "Установить в сборку";
+    }
 
     const badge = document.getElementById("md-source-badge");
     const switcher = document.getElementById("md-source-switcher");
@@ -1315,10 +1775,13 @@ window.openModDetail = async (source, projectId, projectType, allSources = null)
         b.onclick = () => {
           const nextSrc = b.dataset.src;
           if (nextSrc !== source) {
+            switcher.querySelectorAll(".seg-btn").forEach((x) => x.classList.toggle("active", x === b));
+            _syncSegmentedSlider(switcher, false);
             window.openModDetail(nextSrc, allSources[nextSrc].id, projectType, allSources);
           }
         };
       });
+      requestAnimationFrame(() => _syncSegmentedSlider(switcher, true));
     } else {
       switcher.classList.add("hidden");
       badge.classList.remove("hidden");
@@ -1333,9 +1796,19 @@ window.openModDetail = async (source, projectId, projectType, allSources = null)
 
     const verSel = document.getElementById("md-version-select");
     if (details.versions?.length) {
+      let selectedVerId = "";
       verSel.innerHTML = details.versions
-        .map((v) => `<option value="${escapeHtml(v.id)}">${escapeHtml(v.version_number)} (${escapeHtml(v.version_type)}) · ${escapeHtml(v.filename)}</option>`)
+        .map((v) => {
+          const isCur = matchedInstalled && (
+            (matchedInstalled.version_id && String(matchedInstalled.version_id) === String(v.id)) ||
+            (matchedInstalled.base_filename && matchedInstalled.base_filename === v.filename)
+          );
+          if (isCur && !selectedVerId) selectedVerId = v.id;
+          const prefix = isCur ? `✓ [${en ? "Installed" : "Установлено"}] ` : "";
+          return `<option value="${escapeHtml(v.id)}">${prefix}${escapeHtml(v.version_number)} (${escapeHtml(v.version_type)}) · ${escapeHtml(v.filename)}</option>`;
+        })
         .join("");
+      if (selectedVerId) verSel.value = selectedVerId;
     } else {
       verSel.innerHTML = `<option value="">Нет совместимых версий для выбранного MC/лоадера</option>`;
     }
@@ -1703,6 +2176,7 @@ function applySettingsToUI(s) {
   if (langSel) langSel.value = s.language || "auto";
   const resolvedLang = (s.language === "ru" || s.language === "en") ? s.language : state.systemLanguage;
   window.applyI18n?.(resolvedLang);
+  requestAnimationFrame(() => _syncAllSegmentedSliders(true));
   renderTopUpdateButton();
 
   document.getElementById("set-snapshots").checked = !!s.show_snapshots;
@@ -1724,6 +2198,9 @@ function applySettingsToUI(s) {
   document.getElementById("set-cf-key").value = s.curseforge_api_key || "";
   document.getElementById("set-win-w").value = s.window_width || 1280;
   document.getElementById("set-win-h").value = s.window_height || 720;
+  const aboutEl = document.getElementById("about-app-title");
+  if (aboutEl) aboutEl.textContent = `NovaPrism Launcher v${state.appVersion || "1.0.2"}`;
+  renderNewInstancePresetUI(s.new_instance_preset || {});
 }
 
 async function refreshInstalledJavas() {
@@ -1841,8 +2318,14 @@ async function initApp() {
   document.querySelectorAll(".nav-item").forEach((btn) => {
     btn.onclick = () => {
       switchView(btn.dataset.view);
-      if (btn.dataset.view === "mods" && !document.getElementById("mods-results-grid").children.length) {
-        searchMods(true);
+      if (btn.dataset.view === "mods") {
+        if (!document.getElementById("mods-results-grid").children.length) {
+          searchMods(true);
+        } else {
+          refreshTargetInstalledCatalog().then(() => {
+            if (state.lastModItems.length) renderModResults(state.lastModItems);
+          });
+        }
       }
     };
   });
@@ -1864,6 +2347,7 @@ async function initApp() {
   state.systemLanguage = boot.system_language || boot.effective_language || "ru";
   renderTopUpdateButton();
   bindUpdateUI();
+  bindNewInstancePresetUI();
   if (boot.settings?.animations_enabled === false) {
     window.__skipStartupSplash?.();
   }
@@ -1872,6 +2356,7 @@ async function initApp() {
   window.novaOnAccountsUpdated(boot.accounts);
   state.instances = boot.instances || [];
   state.runningInstances = boot.running_instances || [];
+  state.launchingInstances = boot.launching_instances || [];
   state.mcVersions = boot.mc_versions || [];
   state.presets = boot.presets || [];
 
@@ -1929,14 +2414,43 @@ async function initApp() {
     };
   });
 
-  // Create Instance modal
+  // Create Instance modal (pre-fill from New Instance Preset)
   document.getElementById("btn-new-instance").onclick = async () => {
-    state.newInstIcon = "prism";
+    const p = state.settings?.new_instance_preset || {};
+    const usePreset = p.enabled !== false;
+    state.newInstCover = usePreset && p.cover ? p.cover : "emerald";
+    state.newInstIcon = usePreset && p.icon ? p.icon : "prism";
+
+    const loaderSel = document.getElementById("new-inst-loader");
+    if (usePreset && p.loader && [...loaderSel.options].some((o) => o.value === p.loader)) {
+      loaderSel.value = p.loader;
+    }
+    document.querySelectorAll("#new-inst-covers .swatch").forEach((sw) => {
+      sw.classList.toggle("active", sw.dataset.cover === state.newInstCover);
+    });
     renderIconPicker("new-inst-icons", state.newInstIcon, (k) => {
       state.newInstIcon = k;
     });
+
+    const banner = document.getElementById("new-inst-preset-banner");
+    const summaryEl = document.getElementById("new-inst-preset-summary");
+    if (banner && summaryEl) {
+      banner.classList.toggle("hidden", !usePreset);
+      if (usePreset) {
+        const go = p.game_options || {};
+        const rd = go.enabled !== false ? (go.render_distance || 12) : null;
+        const fps = go.enabled !== false ? (Number(go.max_fps || 120) >= 260 ? "∞ FPS" : `${go.max_fps || 120} FPS`) : "";
+        const goNote = rd ? (_isEn() ? ` · ${rd} chunks · ${fps} · FOV ${go.fov || 80}°` : ` · ${rd} чанков · ${fps} · FOV ${go.fov || 80}°`) : "";
+        summaryEl.textContent = `${p.ram_mb || 4096} MB · ${p.window_width || 1280}×${p.window_height || 720}${goNote}`;
+      }
+    }
+
     openModal("modal-create-instance");
     await refreshNewLoaderVersions();
+  };
+  document.getElementById("btn-new-inst-edit-preset").onclick = () => {
+    closeModal("modal-create-instance");
+    switchView("settings");
   };
   document.getElementById("new-inst-mc").onchange = refreshNewLoaderVersions;
   document.getElementById("new-inst-loader").onchange = refreshNewLoaderVersions;
@@ -2040,6 +2554,7 @@ async function initApp() {
     b.onclick = () => {
       document.querySelectorAll("#mod-source-seg .seg-btn").forEach((x) => x.classList.remove("active"));
       b.classList.add("active");
+      _syncSegmentedSlider(document.getElementById("mod-source-seg"), false);
       state.filters.modSource = b.dataset.val;
       scheduleModSearch(true);
     };
@@ -2073,6 +2588,8 @@ async function initApp() {
     const updated = await api().add_mod_to_preset(presetId, {
       source: state.currentModDetail.source,
       project_id: state.currentModDetail.id,
+      slug: state.currentModDetail.slug || "",
+      project_url: state.currentModDetail.url || "",
       title: state.currentModDetail.title,
       author: state.currentModDetail.author || "",
       icon_url: state.currentModDetail.icon_url || "",
@@ -2081,6 +2598,23 @@ async function initApp() {
     renderPresets();
     showToast(`Добавлено в пресет «${updated.name}»`, "success");
   };
+  document.getElementById("btn-md-uninstall").onclick = async () => {
+    const installed = state.currentModDetail?.installedItem;
+    if (!installed) return;
+    const instId = state.currentModDetail?.targetInstanceId || document.getElementById("mod-target-instance").value || state.instances[0]?.id;
+    if (!instId) return;
+    try {
+      state.targetInstalledCatalog = await api().uninstall_catalog_item(instId, installed.project_type, installed.filename);
+      closeModal("modal-mod-detail");
+      renderModResults(state.lastModItems);
+      state.instances = await api().list_instances();
+      renderInstances();
+      if (state.detailInstanceId === instId) await refreshDetailMods();
+      showToast(_isEn() ? `Removed ${state.currentModDetail.title}` : `Удалено: ${state.currentModDetail.title}`, "info");
+    } catch (e) {
+      showToast(String(e), "error");
+    }
+  };
   document.getElementById("btn-md-install").onclick = async () => {
     if (!state.currentModDetail) return;
     const verId = document.getElementById("md-version-select").value;
@@ -2088,14 +2622,21 @@ async function initApp() {
       showToast("Нет доступного файла для выбранной версии", "error");
       return;
     }
-    const instId = document.getElementById("mod-target-instance").value || state.instances[0]?.id;
+    const instId = state.currentModDetail?.targetInstanceId || document.getElementById("mod-target-instance").value || state.instances[0]?.id;
     try {
       const res = await api().install_mod(instId, state.currentModDetail.source, state.currentModDetail.id, verId, state.currentModDetail.project_type);
       closeModal("modal-mod-detail");
+      if (res?.cancelled) {
+        showToast(_isEn() ? "Installation cancelled" : "Установка прервана", "info");
+        return;
+      }
       const depsNote = res.dependencies?.length ? ` (+ зависимости: ${res.dependencies.join(", ")})` : "";
       showToast(`Установлено: ${res.installed}${depsNote}`, "success");
       state.instances = await api().list_instances();
       renderInstances();
+      await refreshTargetInstalledCatalog(instId);
+      renderModResults(state.lastModItems);
+      if (state.detailInstanceId === instId) await refreshDetailMods();
     } catch (e) {
       showToast(String(e), "error");
     }
@@ -2266,10 +2807,18 @@ async function initApp() {
     }
   };
   document.getElementById("btn-save-inst-settings").onclick = async () => {
+    const nextMc = document.getElementById("detail-edit-mc")?.value || "";
+    const nextLoader = document.getElementById("detail-edit-loader")?.value || "vanilla";
+    const nextLoaderVer = nextLoader === "vanilla" ? "" : (document.getElementById("detail-edit-loader-ver")?.value || "");
     await api().update_instance(state.detailInstanceId, {
       name: document.getElementById("detail-edit-name").value.trim(),
+      mc_version: nextMc,
+      loader: nextLoader,
+      loader_version: nextLoaderVer,
       ram_mb: Number(document.getElementById("detail-edit-ram").value),
       jvm_args: document.getElementById("detail-edit-jvm").value.trim(),
+      window_width: Math.max(640, Number(document.getElementById("detail-edit-w").value) || 1280),
+      window_height: Math.max(480, Number(document.getElementById("detail-edit-h").value) || 720),
       auto_update_mods: document.getElementById("detail-edit-autoupdate").checked,
       cover: state.detailEditCover,
     });
@@ -2336,6 +2885,7 @@ async function initApp() {
       curseforge_api_key: document.getElementById("set-cf-key").value.trim(),
       window_width: Number(document.getElementById("set-win-w").value),
       window_height: Number(document.getElementById("set-win-h").value),
+      new_instance_preset: collectNewInstancePreset(),
     };
   };
 
@@ -2607,8 +3157,11 @@ function renderPresetModsList() {
   }
 
   listEl.innerHTML = mods
-    .map(
-      (m) => `
+    .map((m) => {
+      const url = m.project_url || (m.source === "modrinth"
+        ? `https://modrinth.com/mod/${m.slug || m.project_id}`
+        : (m.source === "curseforge" && m.project_id ? `https://www.curseforge.com/projects/${m.project_id}` : ""));
+      return `
     <div class="installed-mod-row">
       <div class="im-left">
         <img class="im-icon" src="${escapeHtml(m.icon_url || "assets/novaprism.svg")}" alt="" onerror="this.src='assets/novaprism.svg'"/>
@@ -2620,9 +3173,12 @@ function renderPresetModsList() {
           </div>
         </div>
       </div>
-      <button class="btn btn-danger btn-sm" onclick="window.removePresetMod('${escapeHtml(m.source)}', '${escapeHtml(m.project_id)}')">✕</button>
-    </div>`
-    )
+      <div class="header-actions" style="gap:6px">
+        ${url ? `<button type="button" class="btn btn-glass btn-sm" onclick="window.openModWebsite('${escapeHtml(url)}')" title="Открыть страницу на сайте">↗ Сайт</button>` : ""}
+        <button class="btn btn-danger btn-sm" onclick="window.removePresetMod('${escapeHtml(m.source)}', '${escapeHtml(m.project_id)}')">✕</button>
+      </div>
+    </div>`;
+    })
     .join("");
 }
 
@@ -2799,6 +3355,10 @@ function initPresetBindings() {
       renderTargetInstanceSelect();
       closeModal("modal-preset-editor");
       switchView("instances");
+      if (res?.cancelled) {
+        showToast(_isEn() ? "Preset installation cancelled" : "Установка пресета прервана", "info");
+        return;
+      }
       const skipNote = res.skipped?.length ? ` (пропущено: ${res.skipped.join(", ")})` : "";
       showToast(`Сборка «${res.instance.name}» готова! Установлено модов: ${res.installed.length}${skipNote}`, "success");
     } catch (e) {
@@ -2952,6 +3512,12 @@ function bindUpdateUI() {
       switchView("console");
     }
   });
+  document.getElementById("btn-pill-cancel-task")?.addEventListener("click", async (e) => {
+    e.stopPropagation();
+    try {
+      await api().cancel_active_task();
+    } catch (_) {}
+  });
   document.getElementById("btn-pill-restart")?.addEventListener("click", async (e) => {
     e.stopPropagation();
     const id = state.runningInstances?.[0] || document.getElementById("global-task-pill")?.dataset.runningId;
@@ -3032,3 +3598,715 @@ window.novaOnUpdateError = (msg) => {
   renderUpdateModalContent();
   showToast((en ? "Update error: " : "Ошибка обновления: ") + msg, "error");
 };
+
+// ---- Default Instance Settings Preset ----
+
+let _presetSaveTimer = null;
+let _listeningKeybindCleanup = null;
+
+const _MC_DEFAULT_KEYBINDS = {
+  "key_key.forward": "key.keyboard.w",
+  "key_key.back": "key.keyboard.s",
+  "key_key.left": "key.keyboard.a",
+  "key_key.right": "key.keyboard.d",
+  "key_key.jump": "key.keyboard.space",
+  "key_key.sprint": "key.keyboard.left.control",
+  "key_key.sneak": "key.keyboard.left.shift",
+  "key_key.inventory": "key.keyboard.e",
+  "key_key.swapOffhand": "key.keyboard.f",
+  "key_key.drop": "key.keyboard.q",
+  "key_key.togglePerspective": "key.keyboard.f5",
+  "key_key.playerlist": "key.keyboard.tab",
+  "key_key.chat": "key.keyboard.t",
+  "key_key.fullscreen": "key.keyboard.f11",
+};
+
+const _MC_KEYBIND_ITEMS = [
+  ["key_key.forward", "Вперёд", "Forward"],
+  ["key_key.back", "Назад", "Back"],
+  ["key_key.left", "Влево", "Strafe Left"],
+  ["key_key.right", "Вправо", "Strafe Right"],
+  ["key_key.jump", "Прыжок", "Jump"],
+  ["key_key.sprint", "Бег", "Sprint"],
+  ["key_key.sneak", "Присед", "Sneak"],
+  ["key_key.inventory", "Инвентарь", "Inventory"],
+  ["key_key.swapOffhand", "Смена руки", "Swap Offhand"],
+  ["key_key.drop", "Выбросить", "Drop Item"],
+  ["key_key.togglePerspective", "Вид (F5)", "Perspective"],
+  ["key_key.playerlist", "Игроки (Tab)", "Player List"],
+  ["key_key.chat", "Чат", "Chat"],
+  ["key_key.fullscreen", "Полный экран", "Fullscreen"],
+];
+
+function _formatMcKeyLabel(raw) {
+  const s = String(raw || "");
+  if (!s || s === "key.keyboard.unknown") return "NONE";
+  if (s.startsWith("key.mouse.")) {
+    const m = s.slice("key.mouse.".length);
+    return { left: "LMB", right: "RMB", middle: "MMB", "4": "M4", "5": "M5" }[m] || `M${m.toUpperCase()}`;
+  }
+  if (s.startsWith("key.keyboard.")) {
+    const k = s.slice("key.keyboard.".length);
+    const shortMap = {
+      "left.control": "LCTRL", "right.control": "RCTRL",
+      "left.shift": "LSHIFT", "right.shift": "RSHIFT",
+      "left.alt": "LALT", "right.alt": "RALT",
+      "space": "SPACE", "tab": "TAB", "caps.lock": "CAPS",
+      "enter": "ENTER", "backspace": "BKSP",
+      "grave.accent": "`", "left.bracket": "[", "right.bracket": "]",
+      "backslash": "\\", "semicolon": ";", "apostrophe": "'",
+      "comma": ",", "period": ".", "slash": "/", "minus": "-", "equal": "=",
+    };
+    return shortMap[k] || k.replace("keypad.", "NUM ").toUpperCase();
+  }
+  return s.toUpperCase();
+}
+
+function _jsCodeToMcKey(code) {
+  if (!code) return "";
+  if (/^Key[A-Z]$/.test(code)) return `key.keyboard.${code.slice(3).toLowerCase()}`;
+  if (/^Digit[0-9]$/.test(code)) return `key.keyboard.${code.slice(5)}`;
+  if (/^F([1-9]|1[0-2])$/.test(code)) return `key.keyboard.${code.toLowerCase()}`;
+  if (/^Numpad[0-9]$/.test(code)) return `key.keyboard.keypad.${code.slice(6)}`;
+  const map = {
+    Space: "key.keyboard.space",
+    ControlLeft: "key.keyboard.left.control", ControlRight: "key.keyboard.right.control",
+    ShiftLeft: "key.keyboard.left.shift", ShiftRight: "key.keyboard.right.shift",
+    AltLeft: "key.keyboard.left.alt", AltRight: "key.keyboard.right.alt",
+    Tab: "key.keyboard.tab", CapsLock: "key.keyboard.caps.lock",
+    Enter: "key.keyboard.enter", NumpadEnter: "key.keyboard.keypad.enter",
+    Backquote: "key.keyboard.grave.accent", Minus: "key.keyboard.minus", Equal: "key.keyboard.equal",
+    BracketLeft: "key.keyboard.left.bracket", BracketRight: "key.keyboard.right.bracket",
+    Backslash: "key.keyboard.backslash", Semicolon: "key.keyboard.semicolon",
+    Quote: "key.keyboard.apostrophe", Comma: "key.keyboard.comma",
+    Period: "key.keyboard.period", Slash: "key.keyboard.slash",
+    Insert: "key.keyboard.insert", Home: "key.keyboard.home", End: "key.keyboard.end",
+    PageUp: "key.keyboard.page.up", PageDown: "key.keyboard.page.down",
+    ArrowUp: "key.keyboard.up", ArrowDown: "key.keyboard.down",
+    ArrowLeft: "key.keyboard.left", ArrowRight: "key.keyboard.right",
+  };
+  return map[code] || "";
+}
+
+function _jsMouseToMcKey(btn) {
+  return { 0: "key.mouse.left", 1: "key.mouse.middle", 2: "key.mouse.right", 3: "key.mouse.4", 4: "key.mouse.5" }[btn] || "";
+}
+
+function _defaultGameOptions() {
+  return {
+    enabled: true,
+    render_distance: 12,
+    simulation_distance: 12,
+    max_fps: 120,
+    enable_vsync: false,
+    fov: 80,
+    graphics: "fancy",
+    ao: true,
+    render_clouds: "true",
+    particles: 0,
+    entity_shadows: true,
+    gui_scale: 0,
+    gamma: 100,
+    fullscreen: false,
+    bob_view: true,
+    lang: "auto",
+    mouse_sensitivity: 100,
+    auto_jump: false,
+    raw_mouse_input: true,
+    toggle_sprint: false,
+    toggle_crouch: false,
+    sound_master: 100,
+    sound_music: 25,
+    keybinds: { ..._MC_DEFAULT_KEYBINDS },
+    extra_raw: {},
+  };
+}
+
+function _presetDraft() {
+  const base = {
+    enabled: true,
+    loader: "fabric",
+    ram_mb: 4096,
+    window_width: 1280,
+    window_height: 720,
+    jvm_preset: "global",
+    jvm_args: "",
+    auto_update_mods: true,
+    cover: "emerald",
+    icon: "prism",
+    game_options: _defaultGameOptions(),
+  };
+  const saved = state.settings?.new_instance_preset || {};
+  const go = { ..._defaultGameOptions(), ...(saved.game_options || {}) };
+  go.keybinds = { ..._MC_DEFAULT_KEYBINDS, ...((saved.game_options || {}).keybinds || {}) };
+  go.extra_raw = { ...((saved.game_options || {}).extra_raw || {}) };
+  return { ...base, ...saved, game_options: go };
+}
+
+function _setPresetChipText(id, nextText) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const prev = el.dataset.prevVal;
+  el.textContent = nextText;
+  el.dataset.prevVal = nextText;
+  if (prev !== undefined && prev !== nextText && document.body.dataset.anim !== "off") {
+    el.classList.remove("chip-pop");
+    void el.offsetWidth;
+    el.classList.add("chip-pop");
+  }
+}
+
+function updatePresetLiveStrip(p) {
+  const en = _isEn();
+  const go = p.game_options || _defaultGameOptions();
+  const disabled = p.enabled === false;
+  const body = document.getElementById("preset-cfg-body");
+  if (body) body.classList.toggle("is-disabled", disabled);
+  const strip = document.getElementById("preset-live-strip");
+  if (strip) strip.classList.toggle("is-muted", disabled);
+  const badge = document.querySelector(".preset-defaults-card .brand-badge");
+  if (badge) badge.classList.toggle("is-off", disabled);
+
+  _setPresetChipText("plive-ram", `${p.ram_mb || 4096} MB RAM`);
+  _setPresetChipText("plive-res", `${p.window_width || 1280} × ${p.window_height || 720}`);
+  _setPresetChipText("plive-loader", (p.loader || "fabric").replace(/^\w/, (c) => c.toUpperCase()));
+  const rd = go.render_distance || 12;
+  _setPresetChipText("plive-rd", en ? `Render: ${rd} ch` : `Прорисовка: ${rd} ч.`);
+  const fpsNum = Number(go.max_fps || 120);
+  _setPresetChipText("plive-fps", fpsNum >= 260 ? (en ? "FPS: Unlimited" : "FPS: Макс") : `${fpsNum} FPS`);
+  _setPresetChipText("plive-fov", `FOV ${go.fov || 80}°`);
+}
+
+function renderPresetKeybindsGrid(keybinds, justBoundKey = null) {
+  const grid = document.getElementById("preset-keybinds-grid");
+  if (!grid) return;
+  const en = _isEn();
+  const kb = { ..._MC_DEFAULT_KEYBINDS, ...(keybinds || {}) };
+  grid.classList.toggle("no-stagger", !!justBoundKey);
+  grid.innerHTML = _MC_KEYBIND_ITEMS
+    .map(([key, ruLbl, enLbl], idx) => `
+      <div class="keybind-row" style="--ki:${Math.min(idx, 14)}">
+        <span class="keybind-lbl">${escapeHtml(en ? enLbl : ruLbl)}</span>
+        <button type="button" class="keybind-cap ${justBoundKey === key ? "just-bound" : ""}" data-kb="${escapeHtml(key)}">${escapeHtml(_formatMcKeyLabel(kb[key]))}</button>
+      </div>`)
+    .join("");
+
+  grid.querySelectorAll(".keybind-cap").forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      startKeybindCapture(btn.dataset.kb, btn);
+    };
+  });
+}
+
+function startKeybindCapture(kbKey, btn) {
+  if (_listeningKeybindCleanup) _listeningKeybindCleanup();
+  const en = _isEn();
+  btn.classList.add("listening");
+  btn.textContent = en ? "Press key..." : "Нажмите...";
+
+  const finish = (mcVal) => {
+    cleanup();
+    const draft = _presetDraft();
+    draft.game_options.keybinds[kbKey] = mcVal;
+    if (!state.settings) state.settings = {};
+    state.settings.new_instance_preset = draft;
+    renderPresetKeybindsGrid(draft.game_options.keybinds, kbKey);
+    schedulePresetAutoSave();
+  };
+
+  const onKey = (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (ev.code === "Escape") {
+      cleanup();
+      renderPresetKeybindsGrid(_presetDraft().game_options.keybinds);
+      return;
+    }
+    if (ev.code === "Backspace" || ev.code === "Delete") {
+      finish("key.keyboard.unknown");
+      return;
+    }
+    const mapped = _jsCodeToMcKey(ev.code);
+    if (mapped) finish(mapped);
+  };
+
+  const onMouse = (ev) => {
+    if (ev.target === btn) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const mapped = _jsMouseToMcKey(ev.button);
+    if (mapped) finish(mapped);
+  };
+
+  const cleanup = () => {
+    window.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("mousedown", onMouse, true);
+    btn.classList.remove("listening");
+    _listeningKeybindCleanup = null;
+  };
+
+  _listeningKeybindCleanup = cleanup;
+  setTimeout(() => {
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("mousedown", onMouse, true);
+  }, 20);
+}
+
+function renderNewInstancePresetUI(rawPreset) {
+  const merged = _presetDraft();
+  const p = rawPreset ? { ...merged, ...rawPreset } : merged;
+  const go = { ..._defaultGameOptions(), ...((rawPreset || merged).game_options || {}) };
+  go.keybinds = { ..._MC_DEFAULT_KEYBINDS, ...(((rawPreset || merged).game_options || {}).keybinds || {}) };
+  go.extra_raw = { ...(((rawPreset || merged).game_options || {}).extra_raw || {}) };
+  p.game_options = go;
+
+  if (!state.settings) state.settings = {};
+  state.settings.new_instance_preset = p;
+
+  const enEl = document.getElementById("preset-cfg-enabled");
+  if (!enEl) return;
+  const en = _isEn();
+  enEl.checked = p.enabled !== false;
+
+  const ramSlider = document.getElementById("preset-cfg-ram");
+  const ramVal = Number(p.ram_mb || 4096);
+  ramSlider.value = ramVal;
+  document.getElementById("preset-cfg-ram-label").textContent = `${ramVal} MB`;
+  document.querySelectorAll("#preset-ram-quick-chips .chip-btn").forEach((ch) => {
+    ch.classList.toggle("active", Number(ch.dataset.ram) === ramVal);
+  });
+
+  const w = Number(p.window_width || 1280);
+  const h = Number(p.window_height || 720);
+  document.getElementById("preset-cfg-win-w").value = w;
+  document.getElementById("preset-cfg-win-h").value = h;
+  document.querySelectorAll("#preset-res-quick-chips .chip-btn").forEach((ch) => {
+    ch.classList.toggle("active", Number(ch.dataset.w) === w && Number(ch.dataset.h) === h);
+  });
+
+  const jvmMode = p.jvm_preset || "global";
+  document.querySelectorAll("#preset-cfg-jvm-chips .chip-btn").forEach((ch) => {
+    ch.classList.toggle("active", ch.dataset.jvmMode === jvmMode);
+  });
+  const customJvmInput = document.getElementById("preset-cfg-jvm-args");
+  customJvmInput.value = p.jvm_args || "";
+  customJvmInput.classList.toggle("hidden", jvmMode !== "custom");
+
+  const loader = p.loader || "fabric";
+  document.querySelectorAll("#preset-cfg-loader-chips .chip-btn").forEach((ch) => {
+    ch.classList.toggle("active", ch.dataset.loader === loader);
+  });
+
+  const cover = p.cover || "emerald";
+  document.querySelectorAll("#preset-cfg-covers .swatch").forEach((sw) => {
+    sw.classList.toggle("active", sw.dataset.cover === cover);
+  });
+
+  renderIconPicker("preset-cfg-icons", p.icon || "prism", (k) => {
+    const draft = _presetDraft();
+    draft.icon = k;
+    schedulePresetAutoSave();
+  });
+
+  document.getElementById("preset-cfg-autoupdate").checked = p.auto_update_mods !== false;
+
+  // Game Options UI (Tab 2 & Tab 3)
+  document.getElementById("go-enabled").checked = go.enabled !== false;
+
+  const rd = Number(go.render_distance || 12);
+  document.getElementById("go-render-distance").value = rd;
+  document.getElementById("go-rd-label").textContent = en ? `${rd} chunks` : `${rd} чанков`;
+  document.querySelectorAll("#go-rd-chips .chip-btn").forEach((ch) => ch.classList.toggle("active", Number(ch.dataset.rd) === rd));
+
+  const sd = Number(go.simulation_distance || 12);
+  document.getElementById("go-sim-distance").value = sd;
+  document.getElementById("go-sd-label").textContent = en ? `${sd} chunks` : `${sd} чанков`;
+
+  const fps = Number(go.max_fps || 120);
+  document.getElementById("go-max-fps").value = fps;
+  document.getElementById("go-fps-label").textContent = fps >= 260 ? (en ? "Unlimited" : "Без лимита") : `${fps} FPS`;
+  document.querySelectorAll("#go-fps-chips .chip-btn").forEach((ch) => ch.classList.toggle("active", Number(ch.dataset.fps) === fps));
+  document.getElementById("go-vsync").checked = !!go.enable_vsync;
+
+  const fov = Number(go.fov || 80);
+  document.getElementById("go-fov").value = fov;
+  document.getElementById("go-fov-label").textContent = `${fov}°`;
+  document.querySelectorAll("#go-fov-chips .chip-btn").forEach((ch) => ch.classList.toggle("active", Number(ch.dataset.fov) === fov));
+
+  document.querySelectorAll("#go-gfx-chips .chip-btn").forEach((ch) => ch.classList.toggle("active", ch.dataset.gfx === (go.graphics || "fancy")));
+  document.querySelectorAll("#go-clouds-chips .chip-btn").forEach((ch) => ch.classList.toggle("active", ch.dataset.clouds === String(go.render_clouds ?? "true")));
+  document.querySelectorAll("#go-particles-chips .chip-btn").forEach((ch) => ch.classList.toggle("active", Number(ch.dataset.part) === Number(go.particles ?? 0)));
+  document.querySelectorAll("#go-guiscale-chips .chip-btn").forEach((ch) => ch.classList.toggle("active", Number(ch.dataset.gui) === Number(go.gui_scale ?? 0)));
+
+  const gamma = Number(go.gamma ?? 100);
+  document.getElementById("go-gamma").value = gamma;
+  document.getElementById("go-gamma-label").textContent = `${gamma}%`;
+
+  document.getElementById("go-ao").checked = go.ao !== false;
+  document.getElementById("go-shadows").checked = go.entity_shadows !== false;
+  document.getElementById("go-bob").checked = go.bob_view !== false;
+  document.getElementById("go-fullscreen").checked = !!go.fullscreen;
+
+  const sens = Number(go.mouse_sensitivity ?? 100);
+  document.getElementById("go-mouse-sens").value = sens;
+  document.getElementById("go-sens-label").textContent = `${sens}%`;
+
+  const mVol = Number(go.sound_master ?? 100);
+  document.getElementById("go-sound-master").value = mVol;
+  document.getElementById("go-master-label").textContent = `${mVol}%`;
+
+  const muVol = Number(go.sound_music ?? 25);
+  document.getElementById("go-sound-music").value = muVol;
+  document.getElementById("go-music-label").textContent = `${muVol}%`;
+
+  document.getElementById("go-lang").value = go.lang || "auto";
+  document.getElementById("go-autojump").checked = !!go.auto_jump;
+  document.getElementById("go-raw-mouse").checked = go.raw_mouse_input !== false;
+  document.getElementById("go-toggle-sprint").checked = !!go.toggle_sprint;
+  document.getElementById("go-toggle-crouch").checked = !!go.toggle_crouch;
+
+  renderPresetKeybindsGrid(go.keybinds);
+
+  const extraCount = Object.keys(go.extra_raw || {}).length;
+  const exWrap = document.getElementById("go-extra-wrap");
+  if (exWrap) {
+    exWrap.classList.toggle("hidden", extraCount === 0);
+    document.getElementById("go-extra-label").textContent = en
+      ? `Imported extra options: ${extraCount} (mod keys & audio)`
+      : `Импортировано доп. параметров: ${extraCount} (клавиши модов и др.)`;
+  }
+
+  updatePresetLiveStrip(p);
+  _syncAllRangeFills(document.getElementById("preset-cfg-body") || document);
+  requestAnimationFrame(() => _syncSegmentedSlider(document.getElementById("preset-cfg-tabs"), true));
+}
+
+function collectNewInstancePreset() {
+  const cur = _presetDraft();
+  const activeJvm = document.querySelector("#preset-cfg-jvm-chips .chip-btn.active")?.dataset.jvmMode || cur.jvm_preset || "global";
+  const activeLoader = document.querySelector("#preset-cfg-loader-chips .chip-btn.active")?.dataset.loader || cur.loader || "fabric";
+  const activeCover = document.querySelector("#preset-cfg-covers .swatch.active")?.dataset.cover || cur.cover || "emerald";
+  const activeIcon = document.querySelector("#preset-cfg-icons .icon-opt.active")?.dataset.icon || cur.icon || "prism";
+
+  const activeGfx = document.querySelector("#go-gfx-chips .chip-btn.active")?.dataset.gfx || cur.game_options.graphics || "fancy";
+  const activeClouds = document.querySelector("#go-clouds-chips .chip-btn.active")?.dataset.clouds ?? String(cur.game_options.render_clouds ?? "true");
+  const activePart = Number(document.querySelector("#go-particles-chips .chip-btn.active")?.dataset.part ?? cur.game_options.particles ?? 0);
+  const activeGui = Number(document.querySelector("#go-guiscale-chips .chip-btn.active")?.dataset.gui ?? cur.game_options.gui_scale ?? 0);
+
+  return {
+    enabled: !!document.getElementById("preset-cfg-enabled")?.checked,
+    loader: activeLoader,
+    ram_mb: Number(document.getElementById("preset-cfg-ram")?.value || 4096),
+    window_width: Math.max(640, Number(document.getElementById("preset-cfg-win-w")?.value || 1280)),
+    window_height: Math.max(480, Number(document.getElementById("preset-cfg-win-h")?.value || 720)),
+    jvm_preset: activeJvm,
+    jvm_args: document.getElementById("preset-cfg-jvm-args")?.value.trim() || "",
+    auto_update_mods: !!document.getElementById("preset-cfg-autoupdate")?.checked,
+    cover: activeCover,
+    icon: activeIcon,
+    game_options: {
+      enabled: !!document.getElementById("go-enabled")?.checked,
+      render_distance: Number(document.getElementById("go-render-distance")?.value || 12),
+      simulation_distance: Number(document.getElementById("go-sim-distance")?.value || 12),
+      max_fps: Number(document.getElementById("go-max-fps")?.value || 120),
+      enable_vsync: !!document.getElementById("go-vsync")?.checked,
+      fov: Number(document.getElementById("go-fov")?.value || 80),
+      graphics: activeGfx,
+      ao: !!document.getElementById("go-ao")?.checked,
+      render_clouds: activeClouds,
+      particles: activePart,
+      entity_shadows: !!document.getElementById("go-shadows")?.checked,
+      gui_scale: activeGui,
+      gamma: Number(document.getElementById("go-gamma")?.value ?? 100),
+      fullscreen: !!document.getElementById("go-fullscreen")?.checked,
+      bob_view: !!document.getElementById("go-bob")?.checked,
+      lang: document.getElementById("go-lang")?.value || "auto",
+      mouse_sensitivity: Number(document.getElementById("go-mouse-sens")?.value || 100),
+      auto_jump: !!document.getElementById("go-autojump")?.checked,
+      raw_mouse_input: !!document.getElementById("go-raw-mouse")?.checked,
+      toggle_sprint: !!document.getElementById("go-toggle-sprint")?.checked,
+      toggle_crouch: !!document.getElementById("go-toggle-crouch")?.checked,
+      sound_master: Number(document.getElementById("go-sound-master")?.value ?? 100),
+      sound_music: Number(document.getElementById("go-sound-music")?.value ?? 25),
+      keybinds: { ...cur.game_options.keybinds },
+      extra_raw: { ...(cur.game_options.extra_raw || {}) },
+    },
+  };
+}
+
+function schedulePresetAutoSave() {
+  const next = collectNewInstancePreset();
+  if (!state.settings) state.settings = {};
+  state.settings.new_instance_preset = next;
+  updatePresetLiveStrip(next);
+
+  clearTimeout(_presetSaveTimer);
+  _presetSaveTimer = setTimeout(async () => {
+    try {
+      const saved = await api()?.save_settings({ new_instance_preset: next });
+      if (saved) state.settings = saved;
+    } catch (_) {}
+  }, 240);
+}
+
+function _bindChipGroup(containerSelector, onPick) {
+  document.querySelectorAll(`${containerSelector} .chip-btn`).forEach((ch) => {
+    ch.onclick = () => {
+      document.querySelectorAll(`${containerSelector} .chip-btn`).forEach((x) => x.classList.toggle("active", x === ch));
+      onPick?.(ch);
+      schedulePresetAutoSave();
+    };
+  });
+}
+
+function bindNewInstancePresetUI() {
+  const enEl = document.getElementById("preset-cfg-enabled");
+  if (!enEl) return;
+
+  const tabSeg = document.getElementById("preset-cfg-tabs");
+  const tabBtns = [...document.querySelectorAll("#preset-cfg-tabs .seg-btn")];
+  let _presetHeightCleanup = null;
+
+  tabBtns.forEach((btn) => {
+    btn.onclick = () => {
+      const target = btn.dataset.ptab;
+      const body = document.getElementById("preset-cfg-body");
+      const panes = [...document.querySelectorAll(".preset-tab-pane")];
+      const nextPane = document.getElementById(`ptab-${target}`);
+      const prevBtn = tabBtns.find((b) => b.classList.contains("active"));
+      const prevPane = panes.find((p) => !p.classList.contains("hidden"));
+
+      tabBtns.forEach((b) => b.classList.toggle("active", b === btn));
+      _syncSegmentedSlider(tabSeg, false);
+
+      if (!nextPane || nextPane === prevPane) return;
+
+      const prevIdx = prevBtn ? tabBtns.indexOf(prevBtn) : 0;
+      const nextIdx = tabBtns.indexOf(btn);
+      const dirClass = nextIdx >= prevIdx ? "dir-right" : "dir-left";
+
+      if (_presetHeightCleanup) {
+        _presetHeightCleanup();
+        _presetHeightCleanup = null;
+      }
+
+      const animOn = document.body.dataset.anim !== "off";
+      const startH = body && animOn ? body.getBoundingClientRect().height : 0;
+
+      panes.forEach((p) => {
+        p.classList.add("hidden");
+        p.classList.remove("active", "dir-right", "dir-left");
+      });
+
+      if (target === "controls") {
+        document.getElementById("preset-keybinds-grid")?.classList.remove("no-stagger");
+      }
+
+      nextPane.classList.remove("hidden", "dir-right", "dir-left");
+      nextPane.classList.add("active", dirClass);
+
+      if (body && startH > 0) {
+        body.style.height = "auto";
+        const endH = body.getBoundingClientRect().height;
+        if (Math.abs(endH - startH) > 1) {
+          body.style.height = `${startH}px`;
+          void body.offsetHeight;
+          body.style.height = `${endH}px`;
+          let timer = null;
+          const onEnd = (ev) => {
+            if (ev && (ev.target !== body || ev.propertyName !== "height")) return;
+            cleanup();
+          };
+          const cleanup = () => {
+            body.removeEventListener("transitionend", onEnd);
+            clearTimeout(timer);
+            body.style.height = "";
+            if (_presetHeightCleanup === cleanup) _presetHeightCleanup = null;
+          };
+          _presetHeightCleanup = cleanup;
+          body.addEventListener("transitionend", onEnd);
+          timer = setTimeout(cleanup, 340);
+        } else {
+          body.style.height = "";
+        }
+      }
+    };
+  });
+  requestAnimationFrame(() => _syncSegmentedSlider(tabSeg, true));
+
+  enEl.onchange = schedulePresetAutoSave;
+  document.getElementById("go-enabled").onchange = schedulePresetAutoSave;
+  document.getElementById("preset-cfg-autoupdate").onchange = schedulePresetAutoSave;
+  document.getElementById("preset-cfg-jvm-args").oninput = schedulePresetAutoSave;
+
+  // RAM slider + quick chips
+  const ramSlider = document.getElementById("preset-cfg-ram");
+  ramSlider.oninput = (e) => {
+    const val = Number(e.target.value);
+    document.getElementById("preset-cfg-ram-label").textContent = `${val} MB`;
+    document.querySelectorAll("#preset-ram-quick-chips .chip-btn").forEach((ch) => ch.classList.toggle("active", Number(ch.dataset.ram) === val));
+    schedulePresetAutoSave();
+  };
+  _bindChipGroup("#preset-ram-quick-chips", (ch) => {
+    const val = Number(ch.dataset.ram);
+    ramSlider.value = val;
+    _syncRangeFill(ramSlider);
+    document.getElementById("preset-cfg-ram-label").textContent = `${val} MB`;
+  });
+
+  // Resolution inputs + chips
+  const syncResChips = () => {
+    const w = Number(document.getElementById("preset-cfg-win-w").value);
+    const h = Number(document.getElementById("preset-cfg-win-h").value);
+    document.querySelectorAll("#preset-res-quick-chips .chip-btn").forEach((ch) => ch.classList.toggle("active", Number(ch.dataset.w) === w && Number(ch.dataset.h) === h));
+    schedulePresetAutoSave();
+  };
+  document.getElementById("preset-cfg-win-w").oninput = syncResChips;
+  document.getElementById("preset-cfg-win-h").oninput = syncResChips;
+  _bindChipGroup("#preset-res-quick-chips", (ch) => {
+    document.getElementById("preset-cfg-win-w").value = ch.dataset.w;
+    document.getElementById("preset-cfg-win-h").value = ch.dataset.h;
+  });
+
+  // JVM + Loader + Cover
+  _bindChipGroup("#preset-cfg-jvm-chips", (ch) => {
+    const mode = ch.dataset.jvmMode;
+    const customInp = document.getElementById("preset-cfg-jvm-args");
+    customInp.classList.toggle("hidden", mode !== "custom");
+    if (mode === "custom" && !customInp.value.trim()) customInp.value = JVM_PRESETS.aikar;
+  });
+  _bindChipGroup("#preset-cfg-loader-chips");
+  document.querySelectorAll("#preset-cfg-covers .swatch").forEach((sw) => {
+    sw.onclick = () => {
+      document.querySelectorAll("#preset-cfg-covers .swatch").forEach((x) => x.classList.toggle("active", x === sw));
+      schedulePresetAutoSave();
+    };
+  });
+
+  // Graphics Tab controls
+  const rdEl = document.getElementById("go-render-distance");
+  rdEl.oninput = (e) => {
+    const v = Number(e.target.value);
+    document.getElementById("go-rd-label").textContent = _isEn() ? `${v} chunks` : `${v} чанков`;
+    document.querySelectorAll("#go-rd-chips .chip-btn").forEach((ch) => ch.classList.toggle("active", Number(ch.dataset.rd) === v));
+    schedulePresetAutoSave();
+  };
+  _bindChipGroup("#go-rd-chips", (ch) => {
+    const v = Number(ch.dataset.rd);
+    rdEl.value = v;
+    _syncRangeFill(rdEl);
+    document.getElementById("go-rd-label").textContent = _isEn() ? `${v} chunks` : `${v} чанков`;
+  });
+
+  document.getElementById("go-sim-distance").oninput = (e) => {
+    const v = Number(e.target.value);
+    document.getElementById("go-sd-label").textContent = _isEn() ? `${v} chunks` : `${v} чанков`;
+    schedulePresetAutoSave();
+  };
+
+  const fpsEl = document.getElementById("go-max-fps");
+  fpsEl.oninput = (e) => {
+    const v = Number(e.target.value);
+    document.getElementById("go-fps-label").textContent = v >= 260 ? (_isEn() ? "Unlimited" : "Без лимита") : `${v} FPS`;
+    document.querySelectorAll("#go-fps-chips .chip-btn").forEach((ch) => ch.classList.toggle("active", Number(ch.dataset.fps) === v));
+    schedulePresetAutoSave();
+  };
+  _bindChipGroup("#go-fps-chips", (ch) => {
+    const v = Number(ch.dataset.fps);
+    fpsEl.value = v;
+    _syncRangeFill(fpsEl);
+    document.getElementById("go-fps-label").textContent = v >= 260 ? (_isEn() ? "Unlimited" : "Без лимита") : `${v} FPS`;
+  });
+
+  const fovEl = document.getElementById("go-fov");
+  fovEl.oninput = (e) => {
+    const v = Number(e.target.value);
+    document.getElementById("go-fov-label").textContent = `${v}°`;
+    document.querySelectorAll("#go-fov-chips .chip-btn").forEach((ch) => ch.classList.toggle("active", Number(ch.dataset.fov) === v));
+    schedulePresetAutoSave();
+  };
+  _bindChipGroup("#go-fov-chips", (ch) => {
+    const v = Number(ch.dataset.fov);
+    fovEl.value = v;
+    _syncRangeFill(fovEl);
+    document.getElementById("go-fov-label").textContent = `${v}°`;
+  });
+
+  document.getElementById("go-gamma").oninput = (e) => {
+    document.getElementById("go-gamma-label").textContent = `${e.target.value}%`;
+    schedulePresetAutoSave();
+  };
+
+  _bindChipGroup("#go-gfx-chips");
+  _bindChipGroup("#go-clouds-chips");
+  _bindChipGroup("#go-particles-chips");
+  _bindChipGroup("#go-guiscale-chips");
+
+  ["go-vsync", "go-ao", "go-shadows", "go-bob", "go-fullscreen", "go-autojump", "go-raw-mouse", "go-toggle-sprint", "go-toggle-crouch", "go-lang"].forEach((id) => {
+    document.getElementById(id).onchange = schedulePresetAutoSave;
+  });
+
+  // Controls / Sound sliders
+  document.getElementById("go-mouse-sens").oninput = (e) => {
+    document.getElementById("go-sens-label").textContent = `${e.target.value}%`;
+    schedulePresetAutoSave();
+  };
+  document.getElementById("go-sound-master").oninput = (e) => {
+    document.getElementById("go-master-label").textContent = `${e.target.value}%`;
+    schedulePresetAutoSave();
+  };
+  document.getElementById("go-sound-music").oninput = (e) => {
+    document.getElementById("go-music-label").textContent = `${e.target.value}%`;
+    schedulePresetAutoSave();
+  };
+
+  document.getElementById("btn-go-reset-keys").onclick = () => {
+    const draft = _presetDraft();
+    draft.game_options.keybinds = { ..._MC_DEFAULT_KEYBINDS };
+    state.settings.new_instance_preset = draft;
+    renderPresetKeybindsGrid(draft.game_options.keybinds);
+    schedulePresetAutoSave();
+    showToast(_isEn() ? "Keybinds reset to default" : "Клавиши сброшены по умолчанию", "info");
+  };
+
+  document.getElementById("btn-go-clear-extra").onclick = () => {
+    const draft = _presetDraft();
+    draft.game_options.extra_raw = {};
+    state.settings.new_instance_preset = draft;
+    renderNewInstancePresetUI(draft);
+    schedulePresetAutoSave();
+    showToast(_isEn() ? "Cleared imported extra options" : "Дополнительные строки очищены", "info");
+  };
+
+  document.getElementById("btn-preset-import-inst").onclick = async () => {
+    const instId = document.getElementById("preset-import-inst-select").value;
+    if (!instId) return;
+    try {
+      const updated = await api().import_preset_game_options(instId);
+      if (updated) applySettingsToUI(updated);
+      showToast(_isEn() ? "Imported options.txt into preset!" : "Настройки и клавиши из сборки загружены в пресет!", "success");
+    } catch (e) {
+      showToast(String(e), "error");
+    }
+  };
+
+  document.getElementById("btn-apply-preset-all").onclick = async () => {
+    try {
+      const next = collectNewInstancePreset();
+      const saved = await api().save_settings({ new_instance_preset: next });
+      if (saved) state.settings = saved;
+      const count = await api().apply_preset_to_all_instances();
+      state.instances = await api().list_instances();
+      renderInstances();
+      showToast(
+        _isEn()
+          ? `Applied preset to ${count} instances`
+          : `Пресет (и options.txt) применён к ${count} сборкам`,
+        "success"
+      );
+    } catch (e) {
+      showToast(String(e), "error");
+    }
+  };
+}

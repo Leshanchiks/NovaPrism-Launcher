@@ -18,7 +18,7 @@ from PIL import Image
 
 from .config import ACCOUNTS_PATH, SKINS_DIR, ensure_dirs, load_json, save_json
 
-# Standard Mojang Desktop OAuth Client ID (used by Minecraft Launcher / Prism / MultiMC)
+# Mojang Desktop OAuth Client ID
 MS_LIVE_CLIENT_ID = "00000000402b5328"
 MS_LIVE_REDIRECT_URI = "https://login.live.com/oauth20_desktop.srf"
 MS_LIVE_AUTH_URL = "https://login.live.com/oauth20_authorize.srf"
@@ -175,14 +175,9 @@ def _crop_mc_head(raw_bytes: bytes) -> Image.Image:
     face = im.crop((8, 8, 16, 16))
     if im.width >= 48 and im.height >= 16:
         hat = im.crop((40, 8, 48, 16))
-        # Guard against solid-black opaque hats in malformed legacy skins
         hat_alpha = hat.getchannel("A").getextrema()
-        if hat_alpha != (255, 255):
+        if hat_alpha != (255, 255) or len(set(hat.getdata())) > 1:
             face = Image.alpha_composite(face, hat)
-        else:
-            # Check if hat has non-black pixels or matches face; composite cleanly if varied
-            if len(set(hat.getdata())) > 1:
-                face = Image.alpha_composite(face, hat)
     return face.resize((128, 128), Image.Resampling.NEAREST)
 
 
@@ -230,7 +225,6 @@ def ensure_account_head(acc: dict[str, Any], force: bool = False) -> str:
     if head_path.exists() and not force:
         return f"{head_path.as_uri()}?v={int(head_path.stat().st_mtime)}"
 
-    # 1. Local custom skin PNG
     custom_skin = (acc.get("custom_skin") or "").strip()
     if custom_skin and Path(custom_skin).exists():
         try:
@@ -240,7 +234,6 @@ def ensure_account_head(acc: dict[str, Any], force: bool = False) -> str:
         except Exception:
             pass
 
-    # 2. Official Mojang skin_url (keep http:// as returned by Mojang, fallback https://)
     skin_url = (acc.get("skin_url") or "").strip()
     if skin_url:
         candidates = [skin_url]
@@ -256,7 +249,6 @@ def ensure_account_head(acc: dict[str, Any], force: bool = False) -> str:
             except Exception:
                 pass
 
-    # 3. Online avatar APIs by username (for Offline accounts or missing skin_url)
     username = acc.get("username", "")
     if username:
         for u in (

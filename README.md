@@ -1,99 +1,97 @@
 <div align="center">
-  <img src="ui/assets/novaprism.svg" alt="NovaPrism Logo" width="92" height="92" />
+  <img src="ui/assets/novaprism.svg" alt="NovaPrism Logo" width="88" height="88" />
   <h1>NovaPrism Launcher</h1>
   <p>
-    <strong>Современный лаунчер Minecraft на Edge WebView2 с Glass UI, каталогом Modrinth + CurseForge, 3D-скинами и умным установщиком.</strong><br/>
-    <em>A modern, glassmorphic Minecraft launcher on Edge WebView2 with unified Modrinth + CurseForge search, 3D skins, and a smart installer.</em>
+    <strong>Лаунчер Minecraft для Windows на базе Edge WebView2.</strong><br/>
+    <em>Minecraft launcher for Windows built on Edge WebView2.</em>
   </p>
 
   <p>
     <img src="https://img.shields.io/badge/version-1.0.2-38bdf8?style=for-the-badge" alt="Version 1.0.2" />
     <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-6ee7b7?style=for-the-badge&logo=windows" alt="Windows x64" />
-    <img src="https://img.shields.io/badge/UI-Edge%20WebView2-a78bfa?style=for-the-badge" alt="Edge WebView2" />
-    <img src="https://img.shields.io/badge/i18n-RU%20%7C%20EN-38bdf8?style=for-the-badge" alt="Bilingual RU / EN" />
+    <img src="https://img.shields.io/badge/i18n-RU%20%7C%20EN-38bdf8?style=for-the-badge" alt="RU / EN" />
     <img src="https://img.shields.io/badge/license-MIT-93a3bc?style=for-the-badge" alt="MIT License" />
   </p>
 
   <p>
-    <a href="https://leshanchiks.github.io/NovaPrism-Launcher/"><strong>🌐 Showcase Page</strong></a> ·
-    <a href="https://github.com/Leshanchiks/NovaPrism-Launcher/releases/latest"><strong>⬇️ Download v1.0.2</strong></a> ·
-    <a href="#-русский"><strong>🇷🇺 Русский</strong></a> ·
-    <a href="#-english"><strong>🇬🇧 English</strong></a>
+    <a href="https://leshanchiks.github.io/NovaPrism-Launcher/"><strong>Сайт</strong></a> ·
+    <a href="https://github.com/Leshanchiks/NovaPrism-Launcher/releases/latest"><strong>Скачать (Releases)</strong></a> ·
+    <a href="#русский"><strong>Русский</strong></a> ·
+    <a href="#english"><strong>English</strong></a>
   </p>
 </div>
 
 <p align="center">
-  <img src="docs/screenshots/launcher_home.png" alt="NovaPrism Launcher Home" width="95%" />
+  <img src="docs/screenshots/launcher_home.png" alt="NovaPrism Launcher" width="95%" />
 </p>
 
 ---
 
-## 🇷🇺 Русский
+## Русский
 
-**NovaPrism Launcher** — быстрый настольный лаунчер Minecraft для Windows x64, созданный **Levas_Ananas** на базе `pywebview` (Microsoft Edge WebView2) и `minecraft-launcher-lib`.
+**NovaPrism Launcher** — лаунчер Minecraft для Windows x64 (`pywebview` + `minecraft-launcher-lib`) от **Levas_Ananas**.
 
-### ✨ Ключевые возможности
+### Основные возможности
 
-- **Изолированные сборки и лоадеры** — полная поддержка Vanilla, Fabric, Forge, NeoForge и Quilt, импорт `.mrpack` и сборок из Prism Launcher, а также фильтрация по версиям и лоадерам.
-- **Единый каталог Modrinth + CurseForge** — поиск модов, модпаков, шейдеров и ресурс-паков без дублей, автоматическая установка зависимостей и проверка обновлений.
-- **Умные пресеты сборок** — создавайте шаблоны с любимыми модами и собирайте под них совместимую сборку в один клик.
-- **Quick Play и менеджер миров** — быстрый вход прямо в последний одиночный мир или на сервер (с живым пингом) и бэкапы миров в ZIP.
-- **Карты аккаунтов и 3D-скины** — поддержка лицензионных аккаунтов Microsoft и мгновенных Offline-профилей с интерактивным 3D-превью и загрузкой скинов (Classic / Slim).
-- **Анализатор крашей и живая консоль** — просмотр логов в реальном времени и подсказки по причинам падения игры.
-- **Glass UI, 60 FPS анимация и системный трей** — плавная интро-анимация призмы при запуске, видео- и фотообои, адаптивные цветовые акценты, Discord Rich Presence и фирменное окно в системном трее Windows.
-- **Автообновление с GitHub** — кнопка статуса обновлений всегда закреплена в верхней панели; при выходе новой версии на GitHub лаунчер сам предложит обновиться и установит новую версию без ручного скачивания.
-- **Умный установщик (`NovaPrismSetup.exe`)** — режимы **Standard** и **Portable**, встроенный деинсталлятор, безопасное **обновление поверх существующей папки** (с сохранением `data/` и всех сборок) и автовыбор языка `RU / EN` по системе.
+- **Сборки и лоадеры** — Vanilla, Fabric, Forge, NeoForge и Quilt. В параметрах сборки можно менять версию Minecraft и версию загрузчика. Импорт `.mrpack` и сборок из Prism Launcher (с подтягиванием метаданных, иконок и ссылок на моды).
+- **Каталог Modrinth и CurseForge** — поиск модов, модпаков, шейдеров и ресурспаков, установка зависимостей, отметка уже установленных модов, смена версии прямо из списка или каталога и переход на страницу мода на сайте.
+- **Пресет новых сборок и `options.txt`** — общие параметры (RAM, разрешение, лоадер, прорисовка, FPS, FOV, графика, управление, звук), импорт настроек из существующей сборки и применение ко всем сборкам.
+- **Быстрый запуск и управление процессом** — готовые сборки запускаются без повторной проверки скачанных файлов; во время загрузки или запуска действие можно прервать, а запущенную игру перезапустить или закрыть из верхней панели.
+- **Миры, серверы и пресеты модов** — вход сразу в мир или на сервер (с проверкой пинга), ZIP-бэкапы миров и шаблоны сборок с подбором совместимых версий.
+- **Аккаунты и 3D-скины** — вход через Microsoft и offline-профили, просмотр 3D-скина и загрузка PNG-скинов (Classic / Slim).
+- **Консоль и разбор крашей** — вывод логов в реальном времени и определение частых ошибок запуска.
+- **Автообновление и установщик** — проверка новых релизов на GitHub, обновление через `NovaPrismSetup.exe` (режимы Standard и Portable, удаление, обновление без потери `data/`).
 
-### ⬇️ Скачать
+### Скачать
 
-Откройте страницу [**Releases**](https://github.com/Leshanchiks/NovaPrism-Launcher/releases/latest):
+Сборка под Windows доступна в разделе [**Releases**](https://github.com/Leshanchiks/NovaPrism-Launcher/releases/latest):
 
-| Файл | Назначение |
+| Файл | Описание |
 | :--- | :--- |
-| **`NovaPrismSetup.exe`** | Рекомендуемый установщик и обновлятор с мастером настройки, ярлыками и деинсталлятором |
-| **`NovaPrism.exe`** | Автономный исполняемый файл без установки (можно положить рядом `portable.flag`) |
+| **`NovaPrismSetup.exe`** | Установщик (Standard / Portable, обновление поверх установленной версии, деинсталлятор) |
+| **`NovaPrism.exe`** | Отдельный exe-файл без установки |
 
 ---
 
-## 🇬🇧 English
+## English
 
-**NovaPrism Launcher** is a sleek, fast desktop Minecraft launcher for Windows x64 created by **Levas_Ananas**, powered by `pywebview` (Microsoft Edge WebView2) and `minecraft-launcher-lib`.
+**NovaPrism Launcher** is a Minecraft launcher for Windows x64 (`pywebview` + `minecraft-launcher-lib`) by **Levas_Ananas**.
 
-### ✨ Highlights
+### Key Features
 
-- **Isolated Instances & Mod Loaders** — Supports Vanilla, Fabric, Forge, NeoForge, and Quilt, plus `.mrpack` and Prism Launcher import.
-- **Unified Modrinth + CurseForge Catalog** — Deduplicated search across mods, modpacks, shaders, and resource packs with automatic dependency resolution and update checks.
-- **Smart Modpack Presets** — Group favorite mods into reusable presets and spin up compatible instances automatically.
-- **Quick Play & World Tools** — Jump straight into singleplayer worlds or multiplayer servers with live ping and one-click ZIP backups.
-- **3D Skin Account Cards** — Microsoft authentication and instant Offline profiles with live 3D skin rendering and PNG Classic/Slim upload.
-- **Live Console & Crash Analyzer** — Real-time game output alongside automatic crash diagnostics.
-- **Glass UI, 60 FPS Splash & Windows Tray** — Smooth startup prism intro, video/image backgrounds, Discord Rich Presence, and a native WebView2 system tray menu.
-- **Bilingual RU/EN & Smart Setup** — Automatic system language detection (`RU` / `EN`) in both launcher and setup wizard, with Standard/Portable modes, uninstaller, and non-destructive in-place updates.
+- **Instances & Loaders** — Vanilla, Fabric, Forge, NeoForge, and Quilt. Switch Minecraft version and loader version in instance settings. Import `.mrpack` archives and Prism Launcher instances (with automatic metadata, icon, and project link resolution).
+- **Modrinth + CurseForge Catalog** — Search mods, modpacks, shaders, and resource packs, resolve dependencies, see installed status in the catalog, switch mod versions inline or from details, and open project pages directly on Modrinth or CurseForge.
+- **Global Default Preset & `options.txt`** — Default RAM, resolution, loader, render distance, FPS, FOV, video settings, keybinds, and audio applied to new instances, plus one-click import from an instance or apply-to-all.
+- **Fast Launch & Process Controls** — Installed instances skip redundant re-verification on launch; cancel active launches or installs at any time, and restart or force-stop running instances from the top bar.
+- **Worlds, Servers & Mod Presets** — Quick Play into worlds or servers (with ping check), ZIP world backups, and reusable mod presets with compatibility resolution.
+- **Accounts & 3D Skins** — Microsoft login and offline accounts with 3D skin preview and PNG skin upload (Classic / Slim).
+- **Live Console & Crash Analyzer** — Real-time logs and automatic detection of common launch errors.
+- **GitHub Updater & Setup** — Built-in GitHub release checker and `NovaPrismSetup.exe` (Standard / Portable modes, non-destructive upgrades preserving `data/`).
 
 ---
 
-## 📸 Screenshots / Скриншоты
+## Скриншоты / Screenshots
 
 <div align="center">
   <table>
     <tr>
       <td width="50%" align="center">
-        <img src="docs/screenshots/launcher_mods.png" alt="Unified Mods Catalog" /><br/>
+        <img src="docs/screenshots/launcher_mods.png" alt="Modrinth &amp; CurseForge Catalog" /><br/>
         <sub><b>Modrinth + CurseForge Catalog</b></sub>
       </td>
       <td width="50%" align="center">
-        <img src="docs/screenshots/launcher_presets.png" alt="Smart Modpack Presets" /><br/>
-        <sub><b>Smart Modpack Presets</b></sub>
+        <img src="docs/screenshots/launcher_presets.png" alt="Modpack Presets" /><br/>
+        <sub><b>Modpack Presets</b></sub>
       </td>
     </tr>
     <tr>
       <td width="50%" align="center">
-        <img src="docs/screenshots/launcher_accounts_3d.png" alt="3D Account Cards" /><br/>
-        <sub><b>Microsoft &amp; Offline 3D Skin Cards</b></sub>
+        <img src="docs/screenshots/launcher_accounts_3d.png" alt="Account Cards" /><br/>
+        <sub><b>Microsoft &amp; Offline 3D Skins</b></sub>
       </td>
       <td width="50%" align="center">
-        <img src="docs/screenshots/setup_installer.png" alt="NovaPrism Setup Wizard" /><br/>
-        <sub><b>NovaPrism Setup &amp; Update Wizard</b></sub>
+        <img src="docs/screenshots/setup_installer.png" alt="Setup" /><br/>
+        <sub><b>NovaPrism Setup</b></sub>
       </td>
     </tr>
   </table>
@@ -101,9 +99,9 @@
 
 ---
 
-## 🛠️ Build & Run from Source
+## Запуск из исходников / Run from Source
 
-Requires **Python 3.11+** on Windows 10/11 (with Edge WebView2 runtime installed — included by default in modern Windows).
+Требуется **Python 3.11+** на Windows 10/11 (с Edge WebView2 Runtime).
 
 ```powershell
 python -m venv .venv
@@ -112,19 +110,17 @@ pip install -r requirements.txt
 python main.py
 ```
 
-### Project Layout
-
 ```text
 prism_nova/
-├── main.py              # Entry point, NovaAPI bridge, Windows Tray integration
-├── requirements.txt     # Python dependencies (pywebview, minecraft-launcher-lib, pillow, requests)
-├── core/                # Accounts, instances, presets, mod sources, launcher runner, crash analyzer, RPC
-├── ui/                  # Edge WebView2 Glass UI, 60 FPS prism splash, 3D skin renderer, RU/EN i18n, tray popup
-└── docs/                # GitHub Pages showcase & screenshots
+├── main.py              # Entry point, NovaAPI bridge, Windows Tray
+├── requirements.txt     # Python dependencies
+├── core/                # Accounts, instances, presets, options preset, mod sources, launcher, crash analyzer, RPC, updater
+├── ui/                  # WebView2 UI, 3D skin viewer, RU/EN i18n, tray window
+└── docs/                # Site & screenshots
 ```
 
 ---
 
 <div align="center">
-  <sub>Licensed under the <a href="LICENSE">MIT License</a> · Made by <b>Levas_Ananas</b></sub>
+  <sub><a href="LICENSE">MIT License</a> · <b>Levas_Ananas</b></sub>
 </div>

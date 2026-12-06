@@ -70,6 +70,60 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "discord_rpc": True,
     "curseforge_api_key": "",
     "show_snapshots": False,
+    "new_instance_preset": {
+        "enabled": True,
+        "loader": "fabric",
+        "ram_mb": 4096,
+        "window_width": 1280,
+        "window_height": 720,
+        "jvm_preset": "global",
+        "jvm_args": "",
+        "auto_update_mods": True,
+        "cover": "emerald",
+        "icon": "prism",
+        "game_options": {
+            "enabled": True,
+            "render_distance": 12,
+            "simulation_distance": 12,
+            "max_fps": 120,
+            "enable_vsync": False,
+            "fov": 80,
+            "graphics": "fancy",
+            "ao": True,
+            "render_clouds": "true",
+            "particles": 0,
+            "entity_shadows": True,
+            "gui_scale": 0,
+            "gamma": 100,
+            "fullscreen": False,
+            "bob_view": True,
+            "lang": "auto",
+            "mouse_sensitivity": 100,
+            "auto_jump": False,
+            "raw_mouse_input": True,
+            "toggle_sprint": False,
+            "toggle_crouch": False,
+            "sound_master": 100,
+            "sound_music": 25,
+            "keybinds": {
+                "key_key.forward": "key.keyboard.w",
+                "key_key.back": "key.keyboard.s",
+                "key_key.left": "key.keyboard.a",
+                "key_key.right": "key.keyboard.d",
+                "key_key.jump": "key.keyboard.space",
+                "key_key.sprint": "key.keyboard.left.control",
+                "key_key.sneak": "key.keyboard.left.shift",
+                "key_key.inventory": "key.keyboard.e",
+                "key_key.swapOffhand": "key.keyboard.f",
+                "key_key.drop": "key.keyboard.q",
+                "key_key.togglePerspective": "key.keyboard.f5",
+                "key_key.playerlist": "key.keyboard.tab",
+                "key_key.chat": "key.keyboard.t",
+                "key_key.fullscreen": "key.keyboard.f11",
+            },
+            "extra_raw": {},
+        },
+    },
 }
 
 
@@ -131,13 +185,38 @@ def get_effective_language(settings: dict[str, Any] | None = None) -> str:
     return detect_system_language()
 
 
+def _merge_preset_dict(base_preset: dict[str, Any], patch: Any) -> dict[str, Any]:
+    out = json.loads(json.dumps(base_preset))
+    if not isinstance(patch, dict):
+        return out
+    for k, v in patch.items():
+        if k == "game_options" and isinstance(v, dict):
+            go = dict(out.get("game_options") or {})
+            for gk, gv in v.items():
+                if gk == "keybinds" and isinstance(gv, dict):
+                    sub = dict(go.get(gk) or {})
+                    sub.update(gv)
+                    go[gk] = sub
+                elif gk == "extra_raw" and isinstance(gv, dict):
+                    go["extra_raw"] = dict(gv)
+                else:
+                    go[gk] = gv
+            out["game_options"] = go
+        else:
+            out[k] = v
+    return out
+
+
 def load_settings() -> dict[str, Any]:
     """Load launcher settings merged with defaults."""
     ensure_dirs()
     saved = load_json(CONFIG_PATH, {})
     merged = dict(DEFAULT_SETTINGS)
+    merged["new_instance_preset"] = _merge_preset_dict(DEFAULT_SETTINGS["new_instance_preset"], None)
     if isinstance(saved, dict):
+        preset_saved = saved.get("new_instance_preset")
         merged.update(saved)
+        merged["new_instance_preset"] = _merge_preset_dict(DEFAULT_SETTINGS["new_instance_preset"], preset_saved)
     return merged
 
 
@@ -145,6 +224,11 @@ def save_settings(new_settings: dict[str, Any]) -> dict[str, Any]:
     """Persist launcher settings merged with defaults."""
     ensure_dirs()
     merged = load_settings()
-    merged.update(new_settings)
+    if isinstance(new_settings, dict):
+        preset_upd = new_settings.get("new_instance_preset")
+        merged.update(new_settings)
+        if isinstance(preset_upd, dict):
+            cur_preset = load_settings().get("new_instance_preset") or DEFAULT_SETTINGS["new_instance_preset"]
+            merged["new_instance_preset"] = _merge_preset_dict(cur_preset, preset_upd)
     save_json(CONFIG_PATH, merged)
     return merged

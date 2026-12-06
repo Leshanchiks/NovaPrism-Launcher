@@ -77,19 +77,16 @@
     if (!finished) ({ w: W, h: H, ctx } = resizeCanvas());
   });
 
-  // Wait until DOM layout for main app is finished in the background, plus a quiet frame gap
   const startSafety = setTimeout(() => resolveDomReady(), 2500);
 
   domReadyPromise.then(() => {
     clearTimeout(startSafety);
     if (finished || skipped) return;
 
-    // Wait 140ms so any remaining initApp microtasks finish completely before frame 0
     setTimeout(() => {
       if (finished || skipped) return;
       ({ w: W, h: H, ctx } = resizeCanvas());
 
-      // Pre-warm DirectWrite font atlas and gradient before frame 0
       ctx.save();
       ctx.font = '700 11px "Segoe UI Variable", "Segoe UI", sans-serif';
       ctx.fillStyle = "rgba(0,0,0,0.01)";
@@ -105,7 +102,6 @@
         const elapsed = now - tStart;
         const t = clamp01(elapsed / TOTAL_MS);
 
-        // Backdrop fades smoothly during the white shockwave (t: 0.72 -> 1.0)
         const backdropAlpha = t < 0.72 ? 1 : 1 - easeInOutCubic((t - 0.72) / 0.28);
         if (t >= 0.72 && document.body.dataset.boot !== "ready") {
           document.body.dataset.boot = "ready";
@@ -119,9 +115,8 @@
 
         const cx = W * 0.5;
         const cy = H * 0.48;
-        const unit = 3.7; // 32 * 3.7 = ~118px prism
+        const unit = 3.7;
 
-        // Subtle pulse scale: rises calmly during color bloom, expands into wave
         let logoScale = 0.94;
         if (t < 0.55) {
           logoScale = 0.94 + 0.06 * easeOutCubic(t / 0.55);
@@ -131,7 +126,6 @@
           logoScale = 1.06 + 0.34 * easeOutCubic((t - 0.76) / 0.24);
         }
 
-        // Phase 1: Gray stripes fly in and assemble (0.00 -> 0.48)
         const grayIn = clamp01(t / 0.14);
         const assemble = easeOutQuint(clamp01(t / 0.46));
         const grayOut = t < 0.48 ? 1 : 1 - easeInOutCubic(clamp01((t - 0.48) / 0.18));
@@ -165,7 +159,6 @@
           ctx.restore();
         }
 
-        // Phase 2: Colored Prism bloom (0.40 -> 0.84)
         const colorIn = easeInOutCubic(clamp01((t - 0.38) / 0.22));
         const colorOut = t < 0.68 ? 1 : 1 - easeOutCubic(clamp01((t - 0.68) / 0.18));
         const colorAlpha = colorIn * colorOut;
@@ -177,7 +170,6 @@
           ctx.translate(-16, -16);
           ctx.globalAlpha = colorAlpha;
 
-          // Fill polygon
           ctx.beginPath();
           ctx.moveTo(16, 3.5);
           ctx.lineTo(28, 10.5);
@@ -202,7 +194,6 @@
           ctx.lineJoin = "round";
           ctx.stroke();
 
-          // Inner facets
           ctx.strokeStyle = "rgba(255, 255, 255, 0.65)";
           ctx.lineWidth = 1.5;
           ctx.lineCap = "round";
@@ -219,7 +210,6 @@
           ctx.restore();
         }
 
-        // Wordmark NOVAPRISM
         const textIn = easeOutCubic(clamp01((t - 0.32) / 0.20));
         const textOut = t < 0.64 ? 1 : 1 - easeOutCubic(clamp01((t - 0.64) / 0.20));
         const textAlpha = textIn * textOut;
@@ -233,12 +223,10 @@
           ctx.restore();
         }
 
-        // Phase 3: White Wave Explosion (0.60 -> 0.98)
         if (t >= 0.60) {
           const wt = clamp01((t - 0.60) / 0.38);
           const ew = easeOutCubic(wt);
 
-          // Core white bloom
           const coreAlpha = wt < 0.22 ? wt / 0.22 : 1 - easeOutCubic((wt - 0.22) / 0.78);
           const coreR = 24 + ew * Math.max(W, H) * 0.42;
           if (coreAlpha > 0.01) {
@@ -252,7 +240,6 @@
             ctx.fill();
           }
 
-          // Crisp expanding white wave ring
           const ringAlpha = wt < 0.16 ? wt / 0.16 : 1 - easeOutCubic((wt - 0.16) / 0.84);
           const ringR = 32 + ew * Math.max(W, H) * 0.56;
           if (ringAlpha > 0.01) {

@@ -20,36 +20,29 @@
     return p;
   }
 
-  /** Build default Steve texture canvas if account has no custom/remote skin yet. */
   function createFallbackSkinCanvas() {
     const c = document.createElement("canvas");
     c.width = 64;
     c.height = 64;
     const ctx = c.getContext("2d");
-    // Face
     ctx.fillStyle = "#c89d7c";
     ctx.fillRect(0, 0, 64, 64);
-    // Hair
     ctx.fillStyle = "#3f2a1d";
     ctx.fillRect(0, 0, 32, 10);
     ctx.fillRect(8, 8, 8, 2);
-    // Eyes
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(9, 11, 2, 1);
     ctx.fillRect(13, 11, 2, 1);
     ctx.fillStyle = "#4d59ff";
     ctx.fillRect(10, 11, 1, 1);
     ctx.fillRect(13, 11, 1, 1);
-    // Mouth/Nose
     ctx.fillStyle = "#9d6a50";
     ctx.fillRect(11, 12, 2, 1);
     ctx.fillStyle = "#6c3f2e";
     ctx.fillRect(10, 14, 4, 1);
-    // Shirt (teal)
     ctx.fillStyle = "#16a39a";
     ctx.fillRect(16, 16, 24, 16);
     ctx.fillRect(40, 16, 16, 10);
-    // Pants (indigo)
     ctx.fillStyle = "#312e81";
     ctx.fillRect(0, 16, 16, 16);
     return c;
@@ -178,15 +171,11 @@
 
     const swing = Math.sin(walkPhase) * 0.22;
     const parts = [
-      // Head & Hat
       { cx: 0, cy: -10, cz: 0, rot: 0, faces: createBoxFaces(8, 8, 8, { u: 0, v: 0 }, texH) },
       { cx: 0, cy: -10, cz: 0, rot: 0, faces: createBoxFaces(8, 8, 8, { u: 32, v: 0 }, texH, 0.45), overlay: true },
-      // Torso
       { cx: 0, cy: 0, cz: 0, rot: 0, faces: createBoxFaces(8, 12, 4, { u: 16, v: 16 }, texH) },
-      // Right Arm & Left Arm
       { cx: -6, cy: 0, cz: 0, rot: swing, faces: createBoxFaces(4, 12, 4, { u: 40, v: 16 }, texH) },
       { cx: 6, cy: 0, cz: 0, rot: -swing, faces: createBoxFaces(4, 12, 4, { u: texH >= 64 ? 32 : 40, v: texH >= 64 ? 48 : 16 }, texH) },
-      // Right Leg & Left Leg
       { cx: -2, cy: 12, cz: 0, rot: -swing * 0.85, faces: createBoxFaces(4, 12, 4, { u: 0, v: 16 }, texH) },
       { cx: 2, cy: 12, cz: 0, rot: swing * 0.85, faces: createBoxFaces(4, 12, 4, { u: texH >= 64 ? 16 : 0, v: texH >= 64 ? 48 : 16 }, texH) },
     ];

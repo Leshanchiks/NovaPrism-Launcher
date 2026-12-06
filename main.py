@@ -32,7 +32,7 @@ from core.config import (
 from core.crash_analyzer import analyze_crash
 from core.discord_rpc import DiscordRPC
 from core.instances import InstanceManager
-from core.launcher import GameLauncher
+from core.launcher import GameLauncher, LaunchCancelledError
 from core.mod_sources import ModRepository
 from core.presets import PresetManager
 from core import updater as app_updater
@@ -183,6 +183,9 @@ class NovaAPI:
         self._tray_keepalive: list[Any] = []
         self._last_launch_opts: dict[str, tuple[str, str]] = {}
         self._manual_stops: set[str] = set()
+        self._active_task_cancel: threading.Event | None = None
+        self._launch_cancel_events: dict[str, threading.Event] = {}
+        self._launching_ids: set[str] = set()
 
     def attach_window(self, window: webview.Window) -> None:
         self._window = window
@@ -200,13 +203,16 @@ class NovaAPI:
         except Exception:
             pass
 
-    def _emit_progress(self, status: str, progress: int, max_val: int) -> None:
+    def _emit_progress(self, status: str, progress: int, max_val: int, cancellable: bool | None = None) -> None:
         now = time.monotonic()
         is_terminal = (not status and progress == 0 and max_val == 0) or (max_val > 0 and progress >= max_val)
         if not is_terminal and now - self._last_progress_emit < 0.08:
             return
         self._last_progress_emit = now
-        self._eval(f"window.novaOnProgress({json.dumps(status)}, {int(progress)}, {int(max_val)})")
+        can_cancel = (self._active_task_cancel is not None) if cancellable is None else bool(cancellable)
+        self._eval(
+            f"window.novaOnProgress({json.dumps(status)}, {int(progress)}, {int(max_val)}, {json.dumps(can_cancel)})"
+        )
 
     def _emit_log(self, line: str) -> None:
         self._eval(f"window.novaOnLog({json.dumps(line)})")
@@ -217,7 +223,10 @@ class NovaAPI:
     def _emit_instances_updated(self) -> None:
         instances = self._instance_mgr.list_instances()
         running = self._launcher.get_running_instances()
-        self._eval(f"window.novaOnInstancesUpdated({json.dumps(instances)}, {json.dumps(running)})")
+        launching = sorted(self._launching_ids)
+        self._eval(
+            f"window.novaOnInstancesUpdated({json.dumps(instances)}, {json.dumps(running)}, {json.dumps(launching)})"
+        )
 
     def _emit_accounts_updated(self, payload: dict[str, Any] | None = None) -> None:
         data = payload or self._account_mgr.list_accounts()
@@ -324,6 +333,7 @@ class NovaAPI:
             "accounts": self._account_mgr.list_accounts(),
             "instances": self._instance_mgr.list_instances(),
             "running_instances": self._launcher.get_running_instances(),
+            "launching_instances": sorted(self._launching_ids),
             "mc_versions": mc_versions,
             "categories": self._mod_repo.get_categories(),
             "presets": self._preset_mgr.list_presets(),
@@ -519,7 +529,17 @@ class NovaAPI:
         )
 
     def update_instance(self, instance_id: str, updates: dict[str, Any]) -> dict[str, Any]:
-        return self._instance_mgr.update_instance(instance_id, updates)
+        res = self._instance_mgr.update_instance(instance_id, updates)
+        self._emit_instances_updated()
+        return res
+
+    def apply_preset_to_all_instances(self) -> int:
+        count = self._instance_mgr.apply_preset_to_all_instances()
+        self._emit_instances_updated()
+        return count
+
+    def import_preset_game_options(self, instance_id: str) -> dict[str, Any]:
+        return self._instance_mgr.import_options_preset_from_instance(instance_id)
 
     def pick_instance_icon(self, instance_id: str) -> dict[str, Any] | None:
         if not self._window:
@@ -570,7 +590,13 @@ class NovaAPI:
         return self._instance_mgr.detect_prism_instances()
 
     def import_prism_instance(self, prism_folder: str) -> dict[str, Any]:
-        return self._instance_mgr.import_prism_instance(prism_folder)
+        inst = self._instance_mgr.import_prism_instance(prism_folder)
+        threading.Thread(
+            target=self._mod_repo.enrich_instance_mods,
+            args=(inst["id"], True),
+            daemon=True,
+        ).start()
+        return inst
 
     def pick_and_import_mrpack(self) -> dict[str, Any] | None:
         if not self._window:
@@ -583,25 +609,57 @@ class NovaAPI:
         if not res:
             return None
         pack_path = res[0]
-        self._emit_progress("Импорт .mrpack...", 20, 100)
+        cancel_ev = threading.Event()
+        self._active_task_cancel = cancel_ev
+        self._emit_progress("Импорт .mrpack...", 20, 100, cancellable=True)
         try:
-            return self._instance_mgr.import_mrpack(
+            inst = self._instance_mgr.import_mrpack(
                 pack_path,
-                progress_cb=lambda s, p, m: self._emit_progress(s or "Установка модпака...", p, m),
+                progress_cb=lambda s, p, m: self._emit_progress(s or "Установка модпака...", p, m, cancellable=True),
+                cancel_event=cancel_ev,
             )
+            self._emit_instances_updated()
+            return inst
+        except (InterruptedError, LaunchCancelledError):
+            self._emit_toast("Установка модпака прервана", "info")
+            self._emit_instances_updated()
+            return None
         finally:
-            self._emit_progress("", 0, 0)
+            if self._active_task_cancel is cancel_ev:
+                self._active_task_cancel = None
+            self._emit_progress("", 0, 0, cancellable=False)
 
     # ---- Installed Mods & Mod Browser ----
 
     def list_installed_mods(self, instance_id: str) -> list[dict[str, Any]]:
         return self._instance_mgr.list_installed_mods(instance_id)
 
+    def enrich_instance_mods(self, instance_id: str, force: bool = False) -> list[dict[str, Any]]:
+        return self._mod_repo.enrich_instance_mods(instance_id, force=force)
+
     def toggle_mod(self, instance_id: str, filename: str) -> list[dict[str, Any]]:
         return self._instance_mgr.toggle_mod(instance_id, filename)
 
     def delete_mod(self, instance_id: str, filename: str) -> list[dict[str, Any]]:
-        return self._instance_mgr.delete_mod(instance_id, filename)
+        mods = self._instance_mgr.delete_mod(instance_id, filename)
+        self._emit_instances_updated()
+        return mods
+
+    def get_installed_catalog(self, instance_id: str) -> list[dict[str, Any]]:
+        if not instance_id:
+            return []
+        return self._instance_mgr.list_installed_catalog(instance_id)
+
+    def uninstall_catalog_item(self, instance_id: str, project_type: str, filename: str) -> list[dict[str, Any]]:
+        if project_type == "mod":
+            self._instance_mgr.delete_mod(instance_id, filename)
+        elif project_type in ("resourcepack", "shader"):
+            mc_dir = self._instance_mgr.get_mc_dir(instance_id)
+            kind = "resourcepacks" if project_type == "resourcepack" else "shaderpacks"
+            world_tools.delete_pack(mc_dir, kind, filename)
+            self._instance_mgr.remove_pack_record(instance_id, project_type, filename)
+        self._emit_instances_updated()
+        return self._instance_mgr.list_installed_catalog(instance_id)
 
     def search_mods(
         self,
@@ -638,7 +696,9 @@ class NovaAPI:
         version_id: str | None = None,
         project_type: str = "mod",
     ) -> dict[str, Any]:
-        self._emit_progress("Установка контента...", 30, 100)
+        cancel_ev = threading.Event()
+        self._active_task_cancel = cancel_ev
+        self._emit_progress("Установка контента...", 30, 100, cancellable=True)
         try:
             res = self._mod_repo.install_content(
                 instance_id=instance_id,
@@ -647,15 +707,64 @@ class NovaAPI:
                 version_id=version_id,
                 project_type=project_type,
                 install_deps=True,
-                progress_cb=lambda msg: self._emit_progress(msg, 65, 100),
+                progress_cb=lambda msg: self._emit_progress(msg, 65, 100, cancellable=True),
+                cancel_event=cancel_ev,
             )
             self._emit_instances_updated()
             return res
+        except (InterruptedError, LaunchCancelledError):
+            self._emit_instances_updated()
+            return {"cancelled": True}
         finally:
-            self._emit_progress("", 0, 0)
+            if self._active_task_cancel is cancel_ev:
+                self._active_task_cancel = None
+            self._emit_progress("", 0, 0, cancellable=False)
 
     def check_mod_updates(self, instance_id: str) -> dict[str, Any]:
         return self._mod_repo.check_updates(instance_id)
+
+    def get_installed_mod_versions(
+        self,
+        instance_id: str,
+        filename: str,
+        include_all_mc: bool = False,
+    ) -> dict[str, Any]:
+        return self._mod_repo.get_installed_mod_versions(
+            instance_id=instance_id,
+            filename=filename,
+            include_all_mc=include_all_mc,
+        )
+
+    def switch_installed_mod_version(
+        self,
+        instance_id: str,
+        filename: str,
+        source: str,
+        project_id: str,
+        version_id: str,
+    ) -> dict[str, Any]:
+        cancel_ev = threading.Event()
+        self._active_task_cancel = cancel_ev
+        self._emit_progress("Смена версии мода...", 30, 100, cancellable=True)
+        try:
+            res = self._mod_repo.switch_installed_mod_version(
+                instance_id=instance_id,
+                old_filename=filename,
+                source=source,
+                project_id=project_id,
+                version_id=version_id,
+                progress_cb=lambda msg: self._emit_progress(msg, 65, 100, cancellable=True),
+                cancel_event=cancel_ev,
+            )
+            self._emit_instances_updated()
+            return res
+        except (InterruptedError, LaunchCancelledError):
+            self._emit_instances_updated()
+            return {"cancelled": True}
+        finally:
+            if self._active_task_cancel is cancel_ev:
+                self._active_task_cancel = None
+            self._emit_progress("", 0, 0, cancellable=False)
 
     def apply_mod_updates(self, instance_id: str) -> dict[str, Any]:
         self._emit_progress("Обновление модов...", 20, 100)
@@ -750,7 +859,32 @@ class NovaAPI:
         return True
 
     def list_packs(self, instance_id: str, kind: str) -> list[dict[str, Any]]:
-        return world_tools.list_packs(self._instance_mgr.get_mc_dir(instance_id), kind)
+        self._instance_mgr.sync_prism_index(instance_id)
+        items = world_tools.list_packs(self._instance_mgr.get_mc_dir(instance_id), kind)
+        packs_db = self._instance_mgr.get_pack_records(instance_id)
+        for item in items:
+            fname = item["filename"]
+            base = fname[: -len(".disabled")] if fname.endswith(".disabled") else fname
+            meta = packs_db.get(f"{kind}:{base}") or packs_db.get(f"{kind}:{fname}") or {}
+            src = meta.get("source", "local")
+            pid = str(meta.get("project_id") or "")
+            slug = str(meta.get("slug") or "")
+            url = str(meta.get("project_url") or "")
+            if not url:
+                if src == "modrinth" and (slug or pid):
+                    mr_t = "resourcepack" if kind == "resourcepack" else "shader"
+                    url = f"https://modrinth.com/{mr_t}/{slug or pid}"
+                elif src == "curseforge" and (slug or pid):
+                    cf_s = "texture-packs" if kind == "resourcepack" else "shaders"
+                    url = f"https://www.curseforge.com/minecraft/{cf_s}/{slug}" if slug else f"https://www.curseforge.com/projects/{pid}"
+            if meta.get("project_name"):
+                item["name"] = meta["project_name"]
+            if not item.get("icon_url") and meta.get("icon_url"):
+                item["icon_url"] = meta["icon_url"]
+            item["source"] = src
+            item["project_id"] = pid
+            item["project_url"] = url
+        return items
 
     def toggle_pack(self, instance_id: str, kind: str, filename: str) -> list[dict[str, Any]]:
         return world_tools.toggle_pack(self._instance_mgr.get_mc_dir(instance_id), kind, filename)
@@ -859,7 +993,9 @@ class NovaAPI:
         cover: str = "",
         icon: str = "",
     ) -> dict[str, Any]:
-        self._emit_progress("Развёртывание пресета...", 10, 100)
+        cancel_ev = threading.Event()
+        self._active_task_cancel = cancel_ev
+        self._emit_progress("Развёртывание пресета...", 10, 100, cancellable=True)
         try:
             res = self._preset_mgr.deploy_preset(
                 preset_id=preset_id,
@@ -871,13 +1007,40 @@ class NovaAPI:
                 cover=cover,
                 icon=icon,
                 progress_cb=self._emit_progress,
+                cancel_event=cancel_ev,
             )
             self._emit_instances_updated()
             return res
+        except (InterruptedError, LaunchCancelledError):
+            self._emit_instances_updated()
+            return {"cancelled": True, "installed": [], "skipped": []}
         finally:
-            self._emit_progress("", 0, 0)
+            if self._active_task_cancel is cancel_ev:
+                self._active_task_cancel = None
+            self._emit_progress("", 0, 0, cancellable=False)
 
     # ---- Launch & Process Control ----
+
+    def cancel_active_task(self) -> bool:
+        hit = False
+        if self._active_task_cancel is not None:
+            self._active_task_cancel.set()
+            hit = True
+        for ev in list(self._launch_cancel_events.values()):
+            ev.set()
+            hit = True
+        if hit:
+            self._emit_progress("Прерывание...", 0, 100, cancellable=False)
+        return hit
+
+    def cancel_instance_launch(self, instance_id: str) -> bool:
+        ev = self._launch_cancel_events.get(instance_id)
+        if ev is not None:
+            ev.set()
+            if self._active_task_cancel is ev:
+                self._emit_progress("Прерывание запуска...", 0, 100, cancellable=False)
+            return True
+        return False
 
     def launch_instance(
         self,
@@ -885,8 +1048,15 @@ class NovaAPI:
         quick_play_world: str = "",
         quick_play_server: str = "",
     ) -> bool:
+        if instance_id in self._launching_ids:
+            return False
         self._manual_stops.discard(instance_id)
         self._last_launch_opts[instance_id] = (quick_play_world, quick_play_server)
+        cancel_ev = threading.Event()
+        self._launch_cancel_events[instance_id] = cancel_ev
+        self._launching_ids.add(instance_id)
+        self._active_task_cancel = cancel_ev
+
         try:
             inst = self._instance_mgr.get_instance(instance_id)
             detail = f"Играет в {inst['name']}"
@@ -896,27 +1066,42 @@ class NovaAPI:
             pass
 
         def on_started() -> None:
-            self._emit_progress("", 0, 0)
+            self._launching_ids.discard(instance_id)
+            self._launch_cancel_events.pop(instance_id, None)
+            if self._active_task_cancel is cancel_ev:
+                self._active_task_cancel = None
+            self._emit_progress("", 0, 0, cancellable=False)
             self._emit_instances_updated()
 
         def runner() -> None:
             try:
-                self._emit_progress("Подготовка запуска...", 5, 100)
+                self._emit_progress("Подготовка запуска...", 5, 100, cancellable=True)
                 self._launcher.launch_instance(
                     instance_id=instance_id,
                     progress_cb=self._emit_progress,
                     log_cb=self._emit_log,
                     exit_cb=lambda code, secs: self._on_game_exit(instance_id, code, secs),
                     started_cb=on_started,
+                    cancel_event=cancel_ev,
                     quick_play_world=quick_play_world,
                     quick_play_server=quick_play_server,
                 )
+            except (LaunchCancelledError, InterruptedError):
+                self._emit_log("[NovaPrism] Запуск / установка прерваны пользователем.")
+                self._emit_toast("Запуск прерван", "info")
+                if not self._launcher.get_running_instances():
+                    self._discord.set_activity("В меню лаунчера", "Выбирает сборку")
             except Exception as exc:
                 self._emit_log(f"[NovaPrism] ОШИБКА: {exc}")
                 self._emit_toast(str(exc), "error")
-                self._discord.set_activity("В меню лаунчера", "Выбирает сборку")
+                if not self._launcher.get_running_instances():
+                    self._discord.set_activity("В меню лаунчера", "Выбирает сборку")
             finally:
-                self._emit_progress("", 0, 0)
+                self._launching_ids.discard(instance_id)
+                self._launch_cancel_events.pop(instance_id, None)
+                if self._active_task_cancel is cancel_ev:
+                    self._active_task_cancel = None
+                self._emit_progress("", 0, 0, cancellable=False)
                 self._emit_instances_updated()
 
         threading.Thread(target=runner, daemon=True).start()
@@ -1092,7 +1277,6 @@ class NovaAPI:
 
         self._invoke_ui(_show)
 
-        # IMPORTANT: evaluate_js must NEVER run synchronously inside the WinForms UI thread!
         def _push_js() -> None:
             try:
                 self._tray_window.evaluate_js(f"window.novaTrayRender({json.dumps(state_payload)})")
