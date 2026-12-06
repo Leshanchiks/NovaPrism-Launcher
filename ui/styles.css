@@ -2151,6 +2151,42 @@ body[data-compact="on"] .sidebar-creator { display: none; }
   color: #6ee7b7;
   white-space: nowrap;
 }
+.preset-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: rgba(168, 85, 247, 0.18);
+  border: 1px solid rgba(192, 132, 252, 0.44);
+  color: #e9d5ff;
+  white-space: nowrap;
+}
+.preset-filter-toggle {
+  cursor: pointer;
+  padding: 7px 12px;
+  user-select: none;
+  transition: border-color var(--transition), background-color var(--transition);
+}
+.preset-filter-toggle input[type="checkbox"] {
+  accent-color: var(--accent);
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+}
+.preset-filter-toggle:hover,
+.preset-filter-toggle:has(input:checked) {
+  border-color: rgba(192, 132, 252, 0.6);
+  background: rgba(168, 85, 247, 0.14);
+}
+.btn-preset-active {
+  background: rgba(168, 85, 247, 0.2) !important;
+  border-color: rgba(192, 132, 252, 0.5) !important;
+  color: #e9d5ff !important;
+}
 
 .source-pills-row {
   display: inline-flex;

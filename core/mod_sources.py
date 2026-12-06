@@ -92,9 +92,50 @@ def _mr_headers() -> dict[str, str]:
     return {"User-Agent": USER_AGENT, "Accept": "application/json"}
 
 
+_LOADER_TAG_RE = re.compile(
+    r"(?:\bfor\s+)?(?:(?:fabric|neoforge|forge|quilt)(?:\s*[/,|&+\-]\s*(?:fabric|neoforge|forge|quilt))*)\b",
+    re.IGNORECASE,
+)
+
+
 def _norm_key(text: str) -> str:
     stripped = re.sub(r"\s*[\(\[].*?[\)\]]\s*", " ", text or "")
+    stripped = _LOADER_TAG_RE.sub(" ", stripped)
     return re.sub(r"[^a-z0-9а-яё]", "", stripped.lower())
+
+
+def _mod_identity_keys(title: str = "", slug: str = "", author: str = "") -> list[str]:
+    """Generate canonical keys to match identical mods across Modrinth and CurseForge."""
+    keys: list[str] = []
+    raw_t = re.sub(r"[^a-z0-9а-яё]", "", (title or "").lower())
+    clean_t = _norm_key(title)
+    slug_k = re.sub(r"[^a-z0-9]", "", (slug or "").lower())
+    clean_slug_k = re.sub(r"[^a-z0-9]", "", _LOADER_TAG_RE.sub("", (slug or "")).lower())
+    author_k = re.sub(r"[^a-z0-9а-яё]", "", (author or "").lower())
+
+    for prefix, val in (("t", raw_t), ("n", clean_t), ("s", slug_k), ("s", clean_slug_k)):
+        if val and len(val) >= 2:
+            k = f"{prefix}:{val}"
+            if k not in keys:
+                keys.append(k)
+
+    # Pair author with short bracketed acronym e.g. "(JEI)" / "(REI)"
+    for m in re.findall(r"[\(\[]([A-Za-z0-9]{2,10})[\)\]]", title or ""):
+        acr = m.lower()
+        if author_k:
+            k = f"au:{author_k}:{acr}"
+            if k not in keys:
+                keys.append(k)
+        elif len(acr) >= 3:
+            k = f"s:{acr}"
+            if k not in keys:
+                keys.append(k)
+
+    if author_k and clean_t and len(clean_t) >= 3:
+        k = f"au:{author_k}:{clean_t}"
+        if k not in keys:
+            keys.append(k)
+    return keys
 
 
 def _merge_search_hits(mr_hits: list[dict[str, Any]], cf_hits: list[dict[str, Any]], sort: str) -> list[dict[str, Any]]:
@@ -104,13 +145,11 @@ def _merge_search_hits(mr_hits: list[dict[str, Any]], cf_hits: list[dict[str, An
 
     def add_hit(hit: dict[str, Any]) -> None:
         src = hit["source"]
-        slug_k = re.sub(r"[^a-z0-9]", "", (hit.get("slug") or "").lower())
-        title_k = _norm_key(hit.get("title") or "")
-        raw_title_k = re.sub(r"[^a-z0-9а-яё]", "", (hit.get("title") or "").lower())
+        cand_keys = _mod_identity_keys(hit.get("title") or "", hit.get("slug") or "", hit.get("author") or "")
 
         match_idx = None
-        for k in (f"t:{raw_title_k}", f"n:{title_k}", f"s:{slug_k}"):
-            if len(k) > 4 and k in key_to_idx:
+        for k in cand_keys:
+            if k in key_to_idx:
                 cand_idx = key_to_idx[k]
                 if src not in merged[cand_idx]["sources"]:
                     match_idx = cand_idx
@@ -134,6 +173,8 @@ def _merge_search_hits(mr_hits: list[dict[str, Any]], cf_hits: list[dict[str, An
                 card["description"] = hit["description"]
             if hit.get("updated", "") > card.get("updated", ""):
                 card["updated"] = hit["updated"]
+            for k in cand_keys:
+                key_to_idx.setdefault(k, match_idx)
             return
 
         card = dict(hit)
@@ -141,9 +182,8 @@ def _merge_search_hits(mr_hits: list[dict[str, Any]], cf_hits: list[dict[str, An
         card["available_sources"] = [src]
         idx = len(merged)
         merged.append(card)
-        for k in (f"t:{raw_title_k}", f"n:{title_k}", f"s:{slug_k}"):
-            if len(k) > 4 and k not in key_to_idx:
-                key_to_idx[k] = idx
+        for k in cand_keys:
+            key_to_idx.setdefault(k, idx)
 
     for h in mr_hits:
         add_hit(h)
@@ -224,7 +264,7 @@ class ModRepository:
                 category=category,
                 sort=sort,
                 offset=offset if source == "modrinth" else offset // 2,
-                limit=limit if source == "modrinth" else max(10, limit // 2),
+                limit=limit if source == "modrinth" else max(15, limit),
             )
 
         def run_cf() -> dict[str, Any]:
@@ -236,14 +276,14 @@ class ModRepository:
                 category=category,
                 sort=sort,
                 offset=offset if source == "curseforge" else offset // 2,
-                limit=limit if source == "curseforge" else max(10, limit // 2),
+                limit=limit if source == "curseforge" else max(15, limit),
             )
 
         mr_hits: list[dict[str, Any]] = []
         cf_hits: list[dict[str, Any]] = []
         mr_total = 0
         cf_total = 0
-        per_src_limit = limit if source != "all" else max(10, limit // 2)
+        per_src_limit = limit if source != "all" else max(15, limit)
         mr_offset = offset if source == "modrinth" else offset // 2
         cf_offset = offset if source == "curseforge" else offset // 2
 
@@ -707,10 +747,14 @@ class ModRepository:
         target_dir = mc_dir / folder_map.get(actual_type, "mods")
         target_dir.mkdir(parents=True, exist_ok=True)
 
-        # Remove older version of the same project if tracked
+        # Remove older version of the same project (including cross-source duplicates)
         if actual_type == "mod":
+            new_keys = set(_mod_identity_keys(details.get("title", ""), details.get("slug", ""), details.get("author", "")))
             for existing in self.instance_mgr.list_installed_mods(instance_id):
-                if existing.get("project_id") == str(project_id) and existing.get("source") == source:
+                same_proj = existing.get("project_id") == str(project_id) and existing.get("source") == source
+                ex_keys = set(_mod_identity_keys(existing.get("project_name", ""), existing.get("slug", ""), existing.get("author", "")))
+                same_mod = bool(new_keys & ex_keys)
+                if same_proj or same_mod:
                     if existing["base_filename"] != chosen["filename"]:
                         self.instance_mgr.delete_mod(instance_id, existing["filename"])
         elif actual_type in ("resourcepack", "shader"):
@@ -750,17 +794,21 @@ class ModRepository:
 
         installed_deps: list[str] = []
         if install_deps and actual_type == "mod":
-            already_ids = {
-                m.get("project_id")
-                for m in self.instance_mgr.list_installed_mods(instance_id)
-                if m.get("project_id")
-            }
+            cur_installed = self.instance_mgr.list_installed_mods(instance_id)
+            already_ids = {m.get("project_id") for m in cur_installed if m.get("project_id")}
+            already_keys: set[str] = set()
+            for m in cur_installed:
+                already_keys.update(_mod_identity_keys(m.get("project_name", ""), m.get("slug", ""), m.get("author", "")))
             for dep_id in chosen.get("dependencies", []):
                 if cancel_event is not None and cancel_event.is_set():
                     raise InterruptedError("Установка отменена.")
                 if str(dep_id) in already_ids:
                     continue
                 try:
+                    dep_det = self.get_project_details(source=source, project_id=str(dep_id), mc_version=inst["mc_version"], loader=inst["loader"])
+                    dep_keys = set(_mod_identity_keys(dep_det.get("title", ""), dep_det.get("slug", ""), dep_det.get("author", "")))
+                    if dep_keys & already_keys:
+                        continue
                     dep_res = self.install_content(
                         instance_id=instance_id,
                         source=source,

@@ -12,7 +12,8 @@ const state = {
   filters: {
     instanceSearch: "",
     instanceLoader: "",
-    modSource: "all",
+    modSource: "modrinth",
+    onlyPresetMods: false,
     modPage: 0,
     modLimit: 20,
   },
@@ -36,7 +37,7 @@ const state = {
   activeScreenshot: null,
   lastLaunchInstanceId: "",
   deferHeavyMedia: Boolean(document.getElementById("splash-intro")),
-  appVersion: "1.1.1",
+  appVersion: "1.1.2",
   updateInfo: null,
   updateChecking: false,
   updateDownloading: false,
@@ -257,6 +258,11 @@ function switchView(viewName) {
   _syncAllSegmentedSliders(true);
   _syncAllRangeFills();
   requestAnimationFrame(() => _syncAllSegmentedSliders(true));
+  if (viewName === "mods") {
+    refreshTargetInstalledCatalog().then(() => {
+      if (state.lastModItems.length) renderModResults(state.lastModItems);
+    });
+  }
 }
 
 // ---- Events pushed from Python ----
@@ -1258,9 +1264,28 @@ function renderDetailMods() {
   applyBtn.classList.toggle("hidden", updatesCount === 0);
   applyBtn.textContent = `Обновить все (${updatesCount})`;
 
-  const items = state.detailMods.filter(
+  const rawItems = state.detailMods.filter(
     (m) => m.project_name.toLowerCase().includes(filter) || m.filename.toLowerCase().includes(filter)
   );
+
+  // Merge duplicate entries of the same mod across Modrinth / CurseForge into one card
+  const items = [];
+  const groupMap = new Map();
+  for (const m of rawItems) {
+    const key = _normCatalogKey(m.project_name) || m.slug || m.base_filename;
+    if (key && groupMap.has(key)) {
+      const grp = groupMap.get(key);
+      grp.files.push(m);
+      if (m.source && !grp.sources.includes(m.source)) grp.sources.push(m.source);
+      if (!grp.primary.icon_url && m.icon_url) grp.primary.icon_url = m.icon_url;
+      if (!grp.primary.project_url && m.project_url) grp.primary.project_url = m.project_url;
+      if (m.enabled) grp.anyEnabled = true;
+    } else {
+      const grp = { primary: { ...m }, files: [m], sources: m.source ? [m.source] : ["local"], anyEnabled: !!m.enabled };
+      if (key) groupMap.set(key, grp);
+      items.push(grp);
+    }
+  }
 
   if (!items.length) {
     container.innerHTML = `<div class="empty-state"><h3>Модов пока нет</h3><p>Нажмите «+ Скачать моды», чтобы установить с Modrinth или CurseForge.</p></div>`;
@@ -1268,19 +1293,23 @@ function renderDetailMods() {
   }
 
   container.innerHTML = items
-    .map((m) => {
+    .map((grp) => {
+      const m = grp.primary;
       const upd = m.update_available;
       const canOpenDetail = !!m.project_id && (m.source === "modrinth" || m.source === "curseforge");
+      const allFiles = grp.files.map((f) => f.filename);
+      const srcBadges = grp.sources.map((s) => `<span class="source-pill ${escapeHtml(s)}">${escapeHtml(s)}</span>`).join("");
       return `
-      <div class="installed-mod-card ${m.enabled ? "" : "disabled"}" data-filename="${escapeHtml(m.filename)}" data-src="${escapeHtml(m.source)}" data-pid="${escapeHtml(m.project_id || "")}" data-url="${escapeHtml(m.project_url || "")}">
-        <div class="installed-mod-row ${m.enabled ? "" : "disabled"}">
+      <div class="installed-mod-card ${grp.anyEnabled ? "" : "disabled"}" data-filename="${escapeHtml(m.filename)}" data-files="${escapeHtml(JSON.stringify(allFiles))}" data-src="${escapeHtml(m.source)}" data-pid="${escapeHtml(m.project_id || "")}" data-url="${escapeHtml(m.project_url || "")}">
+        <div class="installed-mod-row ${grp.anyEnabled ? "" : "disabled"}">
           <div class="im-left">
             <img class="im-icon" src="${escapeHtml(m.icon_url || "assets/novaprism.svg")}" alt="" onerror="this.src='assets/novaprism.svg'"/>
             <div style="min-width:0">
               <div class="im-name ${canOpenDetail ? "is-clickable" : ""}" ${canOpenDetail ? 'title="Открыть страницу мода в лаунчере"' : ""}>${escapeHtml(m.project_name)}</div>
               <div class="im-sub">
-                <span class="source-pill ${escapeHtml(m.source)}">${escapeHtml(m.source)}</span>
+                ${srcBadges}
                 <span>${escapeHtml(m.version_number || m.filename)}</span>
+                ${allFiles.length > 1 ? `<span class="update-badge">${allFiles.length} файла</span>` : ""}
                 ${upd ? `<span class="update-badge">→ ${escapeHtml(upd.version_number)}</span>` : ""}
               </div>
             </div>
@@ -1289,7 +1318,7 @@ function renderDetailMods() {
             ${m.project_url ? `<button type="button" class="btn btn-glass btn-sm mod-site-btn" title="Открыть страницу мода на сайте">↗ Сайт</button>` : ""}
             <button type="button" class="btn btn-glass btn-sm mod-ver-btn" title="Сменить версию мода">⇄ Версия</button>
             <label class="switch" title="Вкл / Выкл мод">
-              <input type="checkbox" class="mod-toggle-chk" ${m.enabled ? "checked" : ""} />
+              <input type="checkbox" class="mod-toggle-chk" ${grp.anyEnabled ? "checked" : ""} />
               <span class="slider"></span>
             </label>
             <button type="button" class="btn btn-danger btn-sm mod-del-btn">✕</button>
@@ -1302,6 +1331,9 @@ function renderDetailMods() {
 
   container.querySelectorAll(".installed-mod-card").forEach((card) => {
     const filename = card.dataset.filename || "";
+    let allFiles = [filename];
+    try { allFiles = JSON.parse(card.dataset.files || "[]"); } catch (_) {}
+    if (!allFiles.length) allFiles = [filename];
     const siteBtn = card.querySelector(".mod-site-btn");
     const nameEl = card.querySelector(".im-name.is-clickable");
     const verBtn = card.querySelector(".mod-ver-btn");
@@ -1317,8 +1349,8 @@ function renderDetailMods() {
         if (src && pid) window.openModDetail(src, pid, "mod", null, state.detailInstanceId);
       };
     }
-    if (chk) chk.onchange = () => window.toggleInstalledMod(filename);
-    if (delBtn) delBtn.onclick = () => window.deleteInstalledMod(filename);
+    if (chk) chk.onchange = () => window.toggleInstalledModGroup(allFiles);
+    if (delBtn) delBtn.onclick = () => window.deleteInstalledModGroup(allFiles);
     if (verBtn && drawer) {
       const loadVersions = async (includeAllMc = false) => {
         drawer.classList.remove("hidden");
@@ -1415,6 +1447,21 @@ window.toggleInstalledMod = async (filename) => {
   renderDetailMods();
   state.instances = await api().list_instances();
   renderInstances();
+  refreshTargetInstalledCatalog().then(() => {
+    if (state.lastModItems.length) renderModResults(state.lastModItems);
+  });
+};
+
+window.toggleInstalledModGroup = async (files) => {
+  for (const fn of (files || [])) {
+    state.detailMods = await api().toggle_mod(state.detailInstanceId, fn);
+  }
+  renderDetailMods();
+  state.instances = await api().list_instances();
+  renderInstances();
+  refreshTargetInstalledCatalog().then(() => {
+    if (state.lastModItems.length) renderModResults(state.lastModItems);
+  });
 };
 
 window.deleteInstalledMod = async (filename) => {
@@ -1422,6 +1469,22 @@ window.deleteInstalledMod = async (filename) => {
   renderDetailMods();
   state.instances = await api().list_instances();
   renderInstances();
+  refreshTargetInstalledCatalog().then(() => {
+    if (state.lastModItems.length) renderModResults(state.lastModItems);
+  });
+  showToast("Мод удалён", "info");
+};
+
+window.deleteInstalledModGroup = async (files) => {
+  for (const fn of (files || [])) {
+    state.detailMods = await api().delete_mod(state.detailInstanceId, fn);
+  }
+  renderDetailMods();
+  state.instances = await api().list_instances();
+  renderInstances();
+  refreshTargetInstalledCatalog().then(() => {
+    if (state.lastModItems.length) renderModResults(state.lastModItems);
+  });
   showToast("Мод удалён", "info");
 };
 
@@ -1436,8 +1499,54 @@ function scheduleModSearch(resetPage = true) {
 function _normCatalogKey(str) {
   return String(str || "")
     .replace(/\s*[\(\[].*?[\)\]]\s*/g, " ")
+    .replace(/(?:\bfor\s+)?(?:(?:fabric|neoforge|forge|quilt)(?:\s*[/,|&+\-]\s*(?:fabric|neoforge|forge|quilt))*)\b/gi, " ")
     .toLowerCase()
     .replace(/[^a-z0-9а-яё]/g, "");
+}
+
+function _normCatalogSlug(str) {
+  return String(str || "")
+    .toLowerCase()
+    .replace(/-(?:fabric|neoforge|forge|quilt|mc\d[\d.]*)$/g, "")
+    .replace(/[^a-z0-9]/g, "");
+}
+
+function _normCatalogStem(filename) {
+  return String(filename || "")
+    .replace(/\.(?:jar|zip|disabled)+$/gi, "")
+    .replace(/[-_+](?:v?\d[\d.+a-z-]*|mc[\d.]+|fabric|forge|neoforge|quilt).*$/i, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9а-яё]/g, "");
+}
+
+const _CATALOG_STOP_KEYS = new Set(["api", "mod", "core", "lib", "mc", "fabric", "forge", "neoforge", "quilt"]);
+
+function _catalogIdentityKeys(entry) {
+  const keys = new Set();
+  const pushKey = (k) => {
+    if (k && k.length >= 2 && !_CATALOG_STOP_KEYS.has(k)) keys.add(k);
+  };
+  const titleStr = String(entry?.title || entry?.project_name || "");
+  pushKey(_normCatalogKey(titleStr));
+  for (const match of titleStr.matchAll(/[\(\[]([A-Za-z0-9_-]{2,14})[\)\]]/g)) {
+    pushKey(match[1].toLowerCase().replace(/[^a-z0-9]/g, ""));
+  }
+  const slugList = [];
+  if (entry?.slug) slugList.push(entry.slug);
+  if (entry?.sources) {
+    for (const info of Object.values(entry.sources)) {
+      if (info?.slug) slugList.push(info.slug);
+    }
+  }
+  for (const sl of slugList) {
+    pushKey(String(sl).toLowerCase().replace(/[^a-z0-9]/g, ""));
+    pushKey(_normCatalogSlug(sl));
+  }
+  if (entry?.base_filename) {
+    const st = _normCatalogStem(entry.base_filename);
+    if (st.length >= 3) pushKey(st);
+  }
+  return keys;
 }
 
 async function refreshTargetInstalledCatalog(instanceIdOverride = null) {
@@ -1452,6 +1561,38 @@ async function refreshTargetInstalledCatalog(instanceIdOverride = null) {
     state.targetInstalledCatalog = [];
   }
   return state.targetInstalledCatalog;
+}
+
+function getActiveTargetPreset() {
+  const presetId = document.getElementById("mod-target-preset")?.value || "";
+  return state.presets.find((p) => p.id === presetId) || null;
+}
+
+function findModInPreset(preset, m) {
+  if (!preset || !m || (m.project_type && m.project_type !== "mod")) return null;
+  const pMods = preset.mods || [];
+  if (!pMods.length) return null;
+
+  const candIds = new Set();
+  if (m.id != null) candIds.add(`${String(m.source || "")}:${String(m.id)}`);
+  if (m.sources) {
+    for (const [src, info] of Object.entries(m.sources)) {
+      if (info?.id != null) candIds.add(`${String(src)}:${String(info.id)}`);
+    }
+  }
+  for (const pm of pMods) {
+    if (pm.project_id && candIds.has(`${String(pm.source || "")}:${String(pm.project_id)}`)) {
+      return pm;
+    }
+  }
+  const candKeys = _catalogIdentityKeys(m);
+  for (const pm of pMods) {
+    const pmKeys = _catalogIdentityKeys(pm);
+    for (const k of candKeys) {
+      if (pmKeys.has(k)) return pm;
+    }
+  }
+  return null;
 }
 
 function findInstalledCatalogMatch(m) {
@@ -1479,14 +1620,16 @@ function findInstalledCatalogMatch(m) {
     }
   }
 
-  // Fallback for locally added / manually dropped jars or packs without tracked project_id
-  const titleKey = _normCatalogKey(m.title);
+  // Fallback matching by normalized identity keys across Modrinth, CurseForge, and local JARs
+  const candKeys = _catalogIdentityKeys(m);
   const slugCandidates = candPairs.map((c) => c[2].toLowerCase()).filter(Boolean);
   for (const item of items) {
-    if (item.project_type !== ptype || item.project_id) continue;
-    const itemNameKey = _normCatalogKey(item.project_name);
+    if (item.project_type !== ptype) continue;
+    const itemKeys = _catalogIdentityKeys(item);
+    for (const k of candKeys) {
+      if (itemKeys.has(k)) return item;
+    }
     const stem = String(item.base_filename || "").replace(/\.(jar|zip)$/i, "").toLowerCase();
-    if (titleKey && itemNameKey && itemNameKey === titleKey) return item;
     for (const sl of slugCandidates) {
       if (!sl) continue;
       if (stem === sl || (sl.length >= 4 && (stem.startsWith(`${sl}-`) || stem.startsWith(`${sl}_`)))) {
@@ -1502,7 +1645,65 @@ async function searchMods(resetPage = true) {
   const grid = document.getElementById("mods-results-grid");
   const noticeEl = document.getElementById("mods-source-notice");
   noticeEl.classList.add("hidden");
-  grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><h3>Поиск модов...</h3><p>Запрашиваем Modrinth и CurseForge</p></div>`;
+
+  if (state.filters.onlyPresetMods) {
+    const preset = getActiveTargetPreset();
+    const q = document.getElementById("mod-search-input").value.trim().toLowerCase();
+    await refreshTargetInstalledCatalog();
+    if (!preset) {
+      renderModResults([]);
+      grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><h3>Пресет не выбран</h3><p>Создайте или выберите пресет, чтобы посмотреть добавленные в него моды.</p></div>`;
+      document.getElementById("mods-page-label").textContent = `Пресет · 0`;
+      document.getElementById("btn-mods-prev").disabled = true;
+      document.getElementById("btn-mods-next").disabled = true;
+      return;
+    }
+    const mapped = (preset.mods || [])
+      .map((pm) => {
+        const src = pm.source || "modrinth";
+        const url =
+          pm.project_url ||
+          (src === "modrinth"
+            ? `https://modrinth.com/mod/${pm.slug || pm.project_id}`
+            : src === "curseforge" && pm.project_id
+            ? `https://www.curseforge.com/projects/${pm.project_id}`
+            : "");
+        return {
+          id: pm.project_id,
+          source: src,
+          slug: pm.slug || "",
+          title: pm.title || pm.slug || pm.project_id,
+          description: "",
+          author: pm.author || "",
+          icon_url: pm.icon_url || "",
+          url,
+          downloads: 0,
+          project_type: "mod",
+          available_sources: src ? [src] : [],
+          sources: src ? { [src]: { id: pm.project_id, slug: pm.slug || "", url, downloads: 0 } } : {},
+        };
+      })
+      .filter((item) => {
+        if (!q) return true;
+        return (
+          item.title.toLowerCase().includes(q) ||
+          item.author.toLowerCase().includes(q) ||
+          item.slug.toLowerCase().includes(q) ||
+          String(item.id || "").toLowerCase().includes(q)
+        );
+      });
+    renderModResults(mapped);
+    if (!mapped.length && !(preset.mods || []).length) {
+      grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><h3>В пресете «${escapeHtml(preset.name)}» пока нет модов</h3><p>Нажмите «+ Пресет» на карточке любого мода, чтобы добавить его сюда.</p></div>`;
+    }
+    document.getElementById("mods-page-label").textContent = `${escapeHtml(preset.name)} · ${mapped.length}`;
+    document.getElementById("btn-mods-prev").disabled = true;
+    document.getElementById("btn-mods-next").disabled = true;
+    return;
+  }
+
+  const srcLabel = state.filters.modSource === "curseforge" ? "CurseForge" : "Modrinth";
+  grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><h3>Поиск модов...</h3><p>Запрашиваем ${srcLabel}</p></div>`;
 
   try {
     const [res] = await Promise.all([
@@ -1548,6 +1749,7 @@ function renderModResults(items) {
   }
 
   const en = _isEn();
+  const activePreset = getActiveTargetPreset();
   grid.innerHTML = items
     .map((m, idx) => {
       const srcs = m.available_sources || [m.source];
@@ -1558,10 +1760,17 @@ function renderModResults(items) {
       const installedTag = installed
         ? `<span class="installed-badge" title="${escapeHtml(installed.filename)}">✓ ${en ? "Installed" : "Установлено"}</span>`
         : "";
+      const inPreset = m.project_type === "mod" ? findModInPreset(activePreset, m) : null;
+      const presetTag = inPreset
+        ? `<span class="preset-badge" title="${escapeHtml(activePreset?.name || "")}">★ ${en ? "In preset" : "В пресете"}</span>`
+        : "";
       const actionBtns = installed
         ? `<button class="btn btn-glass btn-sm" onclick="event.stopPropagation(); window.openModCard(${idx})" title="${en ? "Choose version" : "Выбрать версию"}">${en ? "Version" : "Версия"}</button>
            <button class="btn btn-danger-soft btn-sm" onclick="event.stopPropagation(); window.uninstallModCard(${idx})" title="${en ? "Remove from instance" : "Удалить из сборки"}">${en ? "Delete" : "Удалить"}</button>`
         : `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation(); window.installModCard(${idx})">${en ? "Install" : "Установить"}</button>`;
+      const metaFoot = Number(m.downloads) > 0
+        ? `by ${escapeHtml(m.author || "Unknown")} · ${UI_ICONS.download} ${formatNum(m.downloads)}`
+        : `by ${escapeHtml(m.author || "Unknown")}`;
 
       return `
     <div class="mod-card ${installed ? "is-installed" : ""}" style="--i:${Math.min(idx, 14)}" onclick="window.openModCard(${idx})">
@@ -1569,14 +1778,14 @@ function renderModResults(items) {
       <div class="mod-card-body">
         <div class="mod-card-top">
           <div class="mod-title">${escapeHtml(m.title)}</div>
-          <div class="source-pills-row">${installedTag}${badges}</div>
+          <div class="source-pills-row">${installedTag}${presetTag}${badges}</div>
         </div>
-        <div class="mod-desc">${escapeHtml(m.description)}</div>
+        ${m.description ? `<div class="mod-desc">${escapeHtml(m.description)}</div>` : ""}
         <div class="mod-card-foot">
-          <span>by ${escapeHtml(m.author || "Unknown")} · ${UI_ICONS.download} ${formatNum(m.downloads)}</span>
+          <span>${metaFoot}</span>
           <div class="header-actions" style="gap:6px">
             <button class="btn btn-glass btn-sm" onclick="event.stopPropagation(); window.openModCardSite(${idx})" title="${en ? "Open project website" : "Открыть страницу на сайте"}">↗ ${en ? "Site" : "Сайт"}</button>
-            ${m.project_type === "mod" ? `<button class="btn btn-glass btn-sm" onclick="event.stopPropagation(); window.addModToActivePreset(${idx})" title="Добавить в выбранный пресет">+ Пресет</button>` : ""}
+            ${m.project_type === "mod" ? `<button class="btn btn-glass btn-sm ${inPreset ? "btn-preset-active" : ""}" onclick="event.stopPropagation(); window.toggleModInActivePreset(${idx})" title="${inPreset ? (en ? "Remove from selected preset" : "Убрать из выбранного пресета") : (en ? "Add to selected preset" : "Добавить в выбранный пресет")}">${inPreset ? (en ? "✓ In preset" : "✓ В пресете") : (en ? "+ Preset" : "+ Пресет")}</button>` : ""}
             ${actionBtns}
           </div>
         </div>
@@ -1658,7 +1867,7 @@ window.openModCard = (idx) => {
   window.openModDetail(m.source, m.id, m.project_type, m.sources || null);
 };
 
-window.addModToActivePreset = async (itemIdx) => {
+window.toggleModInActivePreset = async (itemIdx) => {
   const m = state.lastModItems[itemIdx];
   const presetId = document.getElementById("mod-target-preset").value;
   if (!presetId) {
@@ -1667,22 +1876,38 @@ window.addModToActivePreset = async (itemIdx) => {
   }
   if (!m) return;
   try {
-    const updated = await api().add_mod_to_preset(presetId, {
-      source: m.source,
-      project_id: m.id,
-      slug: m.slug || "",
-      project_url: m.url || "",
-      title: m.title,
-      author: m.author || "",
-      icon_url: m.icon_url || "",
-    });
+    const activePreset = state.presets.find((p) => p.id === presetId);
+    const existing = findModInPreset(activePreset, m);
+    let updated;
+    if (existing) {
+      updated = await api().remove_mod_from_preset(presetId, existing.source, existing.project_id);
+      showToast(`«${m.title}» убран из пресета «${updated.name}»`, "info");
+    } else {
+      updated = await api().add_mod_to_preset(presetId, {
+        source: m.source,
+        project_id: m.id,
+        slug: m.slug || "",
+        project_url: m.url || "",
+        title: m.title,
+        author: m.author || "",
+        icon_url: m.icon_url || "",
+      });
+      showToast(`«${m.title}» добавлен в пресет «${updated.name}»`, "success");
+    }
     state.presets = state.presets.map((p) => (p.id === updated.id ? updated : p));
     renderPresets();
-    showToast(`«${m.title}» добавлен в пресет «${updated.name}»`, "success");
+    renderTargetPresetSelect();
+    if (state.filters.onlyPresetMods) {
+      await searchMods(false);
+    } else {
+      renderModResults(state.lastModItems);
+    }
   } catch (e) {
     showToast(String(e), "error");
   }
 };
+
+window.addModToActivePreset = window.toggleModInActivePreset;
 
 window.quickInstallMod = async (source, projectId, projectType) => {
   const instId = document.getElementById("mod-target-instance").value;
@@ -2183,12 +2408,17 @@ function applySettingsToUI(s) {
   renderTopUpdateButton();
 
   document.getElementById("set-snapshots").checked = !!s.show_snapshots;
-  document.getElementById("set-ram-mb").value = s.default_ram_mb || 4096;
-  document.getElementById("ram-value-label").textContent = `${s.default_ram_mb || 4096} MB`;
-  document.getElementById("set-java-mode").value = s.java_mode || "auto";
-  document.getElementById("set-custom-java").value = s.custom_java_path || "";
-  document.getElementById("custom-java-row").classList.toggle("hidden", (s.java_mode || "auto") !== "custom");
-  document.getElementById("set-jvm-args").value = s.jvm_args || "";
+  const ramEl = document.getElementById("set-ram-mb");
+  if (ramEl) ramEl.value = s.default_ram_mb || 4096;
+  const ramLbl = document.getElementById("ram-value-label");
+  if (ramLbl) ramLbl.textContent = `${s.default_ram_mb || 4096} MB`;
+  const jmEl = document.getElementById("set-java-mode");
+  if (jmEl) jmEl.value = s.java_mode || "auto";
+  const cjEl = document.getElementById("set-custom-java");
+  if (cjEl) cjEl.value = s.custom_java_path || "";
+  document.getElementById("custom-java-row")?.classList.toggle("hidden", (s.java_mode || "auto") !== "custom");
+  const jvmEl = document.getElementById("set-jvm-args");
+  if (jvmEl) jvmEl.value = s.jvm_args || "";
   const curJvm = (s.jvm_args || "").trim();
   document.querySelectorAll("#jvm-preset-chips .chip-btn").forEach((ch) => {
     ch.classList.toggle("active", JVM_PRESETS[ch.dataset.jvmPreset] === curJvm);
@@ -2202,7 +2432,7 @@ function applySettingsToUI(s) {
   document.getElementById("set-win-w").value = s.window_width || 1280;
   document.getElementById("set-win-h").value = s.window_height || 720;
   const aboutEl = document.getElementById("about-app-title");
-  if (aboutEl) aboutEl.textContent = `NovaPrism Launcher v${state.appVersion || "1.1.1"}`;
+  if (aboutEl) aboutEl.textContent = `NovaPrism Launcher v${state.appVersion || "1.1.2"}`;
   renderNewInstancePresetUI(s.new_instance_preset || {});
 }
 
@@ -2355,7 +2585,6 @@ async function initApp() {
     window.__skipStartupSplash?.();
   }
   applySettingsToUI(boot.settings);
-  refreshInstalledJavas();
   window.novaOnAccountsUpdated(boot.accounts);
   state.instances = boot.instances || [];
   state.runningInstances = boot.running_instances || [];
@@ -2553,22 +2782,40 @@ async function initApp() {
     syncModFiltersWithTarget();
     scheduleModSearch(true);
   };
+  document.getElementById("mod-target-preset").onchange = () => {
+    if (state.filters.onlyPresetMods) {
+      searchMods(true);
+    } else if (state.lastModItems.length) {
+      renderModResults(state.lastModItems);
+    }
+  };
+  const showPresetChk = document.getElementById("mod-show-preset-chk");
+  if (showPresetChk) {
+    showPresetChk.onchange = () => {
+      state.filters.onlyPresetMods = !!showPresetChk.checked;
+      searchMods(true);
+    };
+  }
   document.querySelectorAll("#mod-source-seg .seg-btn").forEach((b) => {
     b.onclick = () => {
       document.querySelectorAll("#mod-source-seg .seg-btn").forEach((x) => x.classList.remove("active"));
       b.classList.add("active");
       _syncSegmentedSlider(document.getElementById("mod-source-seg"), false);
       state.filters.modSource = b.dataset.val;
+      if (state.filters.onlyPresetMods && showPresetChk) {
+        showPresetChk.checked = false;
+        state.filters.onlyPresetMods = false;
+      }
       scheduleModSearch(true);
     };
   });
   ["mod-type-select", "mod-mc-version", "mod-loader-select", "mod-category-select", "mod-sort-select"].forEach((id) => {
     document.getElementById(id).onchange = () => {
       if (id === "mod-type-select" && document.getElementById(id).value === "world" && state.filters.modSource === "modrinth") {
-        state.filters.modSource = "all";
-        const allBtn = document.querySelector('#mod-source-seg .seg-btn[data-val="all"]');
-        if (allBtn) {
-          document.querySelectorAll("#mod-source-seg .seg-btn").forEach((x) => x.classList.toggle("active", x === allBtn));
+        state.filters.modSource = "curseforge";
+        const cfBtn = document.querySelector('#mod-source-seg .seg-btn[data-val="curseforge"]');
+        if (cfBtn) {
+          document.querySelectorAll("#mod-source-seg .seg-btn").forEach((x) => x.classList.toggle("active", x === cfBtn));
           _syncSegmentedSlider(document.getElementById("mod-source-seg"), false);
         }
       }
@@ -2747,6 +2994,9 @@ async function initApp() {
       const res = await api().apply_mod_updates(state.detailInstanceId);
       state.detailMods = res.mods || [];
       renderDetailMods();
+      refreshTargetInstalledCatalog().then(() => {
+        if (state.lastModItems.length) renderModResults(state.lastModItems);
+      });
       showToast(`Обновлено модов: ${res.updated_count}`, "success");
     } catch (e) {
       showToast(String(e), "error");
@@ -2889,10 +3139,10 @@ async function initApp() {
       animations_enabled: document.getElementById("set-animations").checked,
       language: document.getElementById("set-language")?.value || "auto",
       show_snapshots: document.getElementById("set-snapshots").checked,
-      default_ram_mb: Number(document.getElementById("set-ram-mb").value),
-      java_mode: document.getElementById("set-java-mode").value,
-      custom_java_path: document.getElementById("set-custom-java").value.trim(),
-      jvm_args: document.getElementById("set-jvm-args").value.trim(),
+      default_ram_mb: Number(document.getElementById("set-ram-mb")?.value ?? state.settings.default_ram_mb ?? 4096),
+      java_mode: document.getElementById("set-java-mode")?.value || state.settings.java_mode || "auto",
+      custom_java_path: document.getElementById("set-custom-java")?.value?.trim() ?? state.settings.custom_java_path ?? "",
+      jvm_args: document.getElementById("set-jvm-args")?.value?.trim() ?? state.settings.jvm_args ?? "",
       auto_update_mods_on_launch: document.getElementById("set-autoupdate-launch").checked,
       auto_backup_on_update: document.getElementById("set-autobackup-update").checked,
       close_on_launch: document.getElementById("set-close-on-launch").checked,
@@ -3005,26 +3255,39 @@ async function initApp() {
     showToast("Тема сброшена к стандартной", "info");
   };
 
-  document.getElementById("set-ram-mb").oninput = (e) => {
-    document.getElementById("ram-value-label").textContent = `${e.target.value} MB`;
-  };
-  document.getElementById("set-java-mode").onchange = (e) => {
-    document.getElementById("custom-java-row").classList.toggle("hidden", e.target.value !== "custom");
-  };
-  document.getElementById("btn-browse-java").onclick = async () => {
-    const p = await api().pick_java_executable();
-    if (p) document.getElementById("set-custom-java").value = p;
-  };
+  const ramMbInp = document.getElementById("set-ram-mb");
+  if (ramMbInp) {
+    ramMbInp.oninput = (e) => {
+      const lbl = document.getElementById("ram-value-label");
+      if (lbl) lbl.textContent = `${e.target.value} MB`;
+    };
+  }
+  const javaModeSel = document.getElementById("set-java-mode");
+  if (javaModeSel) {
+    javaModeSel.onchange = (e) => {
+      document.getElementById("custom-java-row")?.classList.toggle("hidden", e.target.value !== "custom");
+    };
+  }
+  const browseJavaBtn = document.getElementById("btn-browse-java");
+  if (browseJavaBtn) {
+    browseJavaBtn.onclick = async () => {
+      const p = await api().pick_java_executable();
+      const inp = document.getElementById("set-custom-java");
+      if (p && inp) inp.value = p;
+    };
+  }
   document.querySelectorAll("#jvm-preset-chips .chip-btn").forEach((ch) => {
     ch.onclick = () => {
       const val = JVM_PRESETS[ch.dataset.jvmPreset] || "";
-      document.getElementById("set-jvm-args").value = val;
+      const inp = document.getElementById("set-jvm-args");
+      if (inp) inp.value = val;
       document.querySelectorAll("#jvm-preset-chips .chip-btn").forEach((x) => x.classList.remove("active"));
       ch.classList.add("active");
       showToast("Пресет JVM подставлен — нажмите «Сохранить» внизу настроек", "info");
     };
   });
-  document.getElementById("btn-refresh-javas").onclick = refreshInstalledJavas;
+  const refJavaBtn = document.getElementById("btn-refresh-javas");
+  if (refJavaBtn) refJavaBtn.onclick = refreshInstalledJavas;
   document.getElementById("btn-save-settings").onclick = async () => {
     const updated = await api().save_settings(collectSettingsPayload());
     applySettingsToUI(updated);

@@ -225,6 +225,10 @@
                 <button type="button" class="rich-select-btn" id="btn-target-preset"></button>
                 <div class="rich-select-menu glass-panel hidden" id="menu-target-preset"></div>
               </div>
+              <label class="target-inst-pill preset-filter-toggle" id="wrap-show-preset-mods" title="Показывать моды, которые добавлены в выбранный пресет">
+                <input type="checkbox" id="mod-show-preset-chk" />
+                <span>Показать из пресета</span>
+              </label>
             </div>
           </div>
 
@@ -239,8 +243,7 @@
               <div class="filter-group">
                 <label>Источник</label>
                 <div class="segmented" id="mod-source-seg">
-                  <button class="seg-btn active" data-val="all">Все</button>
-                  <button class="seg-btn" data-val="modrinth">Modrinth</button>
+                  <button class="seg-btn active" data-val="modrinth">Modrinth</button>
                   <button class="seg-btn" data-val="curseforge">CurseForge</button>
                 </div>
               </div>
@@ -824,52 +827,6 @@
                   <input type="checkbox" id="set-snapshots" />
                   <span class="slider"></span>
                 </label>
-              </div>
-            </div>
-
-            <div class="glass-panel settings-card">
-              <h3>Java и производительность</h3>
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Выделение RAM: <strong id="ram-value-label">4096 MB</strong></div>
-                  <div class="setting-desc">Рекомендуется 4–8 GB для сборок с модами</div>
-                </div>
-                <input type="range" id="set-ram-mb" min="1024" max="16384" step="512" value="4096" />
-              </div>
-              <div class="setting-row">
-                <div>
-                  <div class="setting-title">Режим Java Runtime</div>
-                  <div class="setting-desc">Автоматическая загрузка нужной Java (8/17/21) или свой путь</div>
-                </div>
-                <select id="set-java-mode">
-                  <option value="auto">Авто (рекомендуется)</option>
-                  <option value="custom">Свой javaw.exe / java.exe</option>
-                </select>
-              </div>
-              <div class="setting-row" id="custom-java-row">
-                <input type="text" id="set-custom-java" placeholder="C:\Program Files\Java\jdk-21\bin\java.exe" class="full-input" />
-                <button class="btn btn-glass btn-sm" id="btn-browse-java">Обзор</button>
-              </div>
-              <div class="setting-col">
-                <div class="setting-title">Пресеты оптимизации JVM (GC)</div>
-                <div class="filter-chips" id="jvm-preset-chips">
-                  <button type="button" class="chip-btn" data-jvm-preset="aikar">Aikar (Моды)</button>
-                  <button type="button" class="chip-btn" data-jvm-preset="zgc">ZGC Gen (Java 21+)</button>
-                  <button type="button" class="chip-btn" data-jvm-preset="shenandoah">Shenandoah GC</button>
-                  <button type="button" class="chip-btn" data-jvm-preset="g1gc">G1GC Базовый</button>
-                  <button type="button" class="chip-btn" data-jvm-preset="lite">Лёгкий (Слабый ПК)</button>
-                </div>
-              </div>
-              <div class="setting-col">
-                <div class="setting-title">Аргументы JVM по умолчанию</div>
-                <input type="text" id="set-jvm-args" class="full-input" />
-              </div>
-              <div class="setting-col">
-                <div class="field-header-row">
-                  <div class="setting-title">Установленные Java Runtimes</div>
-                  <button type="button" class="btn btn-glass btn-sm" id="btn-refresh-javas">Обновить список</button>
-                </div>
-                <div id="java-runtimes-list" class="java-runtimes-list"></div>
               </div>
             </div>
 

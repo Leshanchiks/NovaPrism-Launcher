@@ -78,6 +78,8 @@
     "Modrinth & CurseForge с фильтрами, автоустановкой зависимостей и автообновлением": "Modrinth & CurseForge with unified search, auto-dependencies, and updates",
     "Сборка:": "Target:",
     "В пресет:": "Preset:",
+    "Показать из пресета": "Show from preset",
+    "В пресете": "In preset",
     "Найти Sodium, Iris, JEI, Create, Distant Horizons...": "Search Sodium, Iris, JEI, Create, Distant Horizons...",
     "Найти": "Search",
     "Источник": "Source",
