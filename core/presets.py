@@ -270,7 +270,7 @@ class PresetManager:
         pid = str(mod["project_id"])
 
         if source == "modrinth":
-            resp = requests.get(
+            resp = self.mod_repo._get_session().get(
                 f"{MODRINTH_API}/project/{pid}/version",
                 headers=_mr_headers(),
                 timeout=15,
@@ -476,27 +476,45 @@ class PresetManager:
         installed: list[str] = []
         total = max(1, len(compat_mods))
 
-        for idx, mod_entry in enumerate(compat_mods, start=1):
-            if cancel_event is not None and cancel_event.is_set():
-                raise InterruptedError("Установка пресета прервана.")
+        if compat_mods:
             if progress_cb:
-                progress_cb(f"[{idx}/{total}] Установка {mod_entry['title']}...", idx - 1, total)
-            try:
-                res = self.mod_repo.install_content(
-                    instance_id=inst["id"],
-                    source=mod_entry["source"],
-                    project_id=mod_entry["project_id"],
-                    version_id=mod_entry["version_id"] or None,
-                    project_type="mod",
-                    install_deps=True,
-                    cancel_event=cancel_event,
-                )
-                if res.get("installed"):
-                    installed.append(res["installed"])
-            except InterruptedError:
-                raise
-            except Exception:
-                skipped.append(mod_entry["title"])
+                progress_cb(f"[0/{total}] Установка модов ({len(compat_mods)})...", 0, total)
+
+            def _install_preset_mod(mod_entry: dict[str, Any]) -> tuple[str | None, str | None]:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise InterruptedError("Установка пресета прервана.")
+                try:
+                    res = self.mod_repo.install_content(
+                        instance_id=inst["id"],
+                        source=mod_entry["source"],
+                        project_id=mod_entry["project_id"],
+                        version_id=mod_entry["version_id"] or None,
+                        project_type="mod",
+                        install_deps=True,
+                        cancel_event=cancel_event,
+                    )
+                    return res.get("installed"), None
+                except InterruptedError:
+                    raise
+                except Exception:
+                    return None, mod_entry["title"]
+
+            done_cnt = 0
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(compat_mods))) as pool:
+                futures = [pool.submit(_install_preset_mod, m) for m in compat_mods]
+                for fut in concurrent.futures.as_completed(futures):
+                    inst_name, failed_title = fut.result()
+                    done_cnt += 1
+                    if inst_name:
+                        installed.append(inst_name)
+                    if failed_title:
+                        skipped.append(failed_title)
+                    if progress_cb:
+                        progress_cb(
+                            f"[{done_cnt}/{total}] Установка {inst_name or failed_title or 'мода'}...",
+                            done_cnt,
+                            total,
+                        )
 
         if progress_cb:
             progress_cb("Готово!", total, total)

@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import base64
+import concurrent.futures
 import configparser
+import hashlib
 import json
 import os
 import re
 import shutil
+import threading
 import time
 import tomllib
 import uuid
@@ -16,7 +19,10 @@ from pathlib import Path
 from typing import Any, Callable
 
 import minecraft_launcher_lib as mll
+import requests
 from PIL import Image
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from .config import INSTANCES_DIR, SHARED_MC_DIR, ensure_dirs, get_effective_language, load_json, load_settings, save_json
 from .options_preset import apply_game_options_to_instance, parse_options_txt_to_preset
@@ -165,6 +171,16 @@ class InstanceManager:
 
     def __init__(self) -> None:
         ensure_dirs()
+        self._db_locks: dict[str, threading.RLock] = {}
+        self._db_locks_guard = threading.Lock()
+
+    def _get_db_lock(self, key: str) -> threading.RLock:
+        with self._db_locks_guard:
+            lock = self._db_locks.get(key)
+            if lock is None:
+                lock = threading.RLock()
+                self._db_locks[key] = lock
+            return lock
 
     def _instance_path(self, instance_id: str) -> Path:
         path = INSTANCES_DIR / instance_id
@@ -484,35 +500,40 @@ class InstanceManager:
     # ---- Installed Mods Management ----
 
     def _load_mods_db(self, inst_dir: Path) -> dict[str, Any]:
-        data = load_json(inst_dir / MODS_META_FILE, {"mods": {}, "packs": {}})
-        if not isinstance(data, dict) or not isinstance(data.get("mods"), dict):
-            return {"mods": {}, "packs": {}}
-        if not isinstance(data.get("packs"), dict):
-            data["packs"] = {}
-        return data
+        with self._get_db_lock(str(inst_dir)):
+            data = load_json(inst_dir / MODS_META_FILE, {"mods": {}, "packs": {}})
+            if not isinstance(data, dict) or not isinstance(data.get("mods"), dict):
+                return {"mods": {}, "packs": {}}
+            if not isinstance(data.get("packs"), dict):
+                data["packs"] = {}
+            return data
 
     def _save_mods_db(self, inst_dir: Path, data: dict[str, Any]) -> None:
-        save_json(inst_dir / MODS_META_FILE, data)
+        with self._get_db_lock(str(inst_dir)):
+            save_json(inst_dir / MODS_META_FILE, data)
 
     def record_installed_mod(self, instance_id: str, filename: str, record: dict[str, Any]) -> None:
         inst_dir = self._instance_path(instance_id)
-        db = self._load_mods_db(inst_dir)
-        db["mods"][filename] = record
-        self._save_mods_db(inst_dir, db)
+        with self._get_db_lock(str(inst_dir)):
+            db = self._load_mods_db(inst_dir)
+            db["mods"][filename] = record
+            self._save_mods_db(inst_dir, db)
 
     def record_installed_pack(self, instance_id: str, project_type: str, filename: str, record: dict[str, Any]) -> None:
         inst_dir = self._instance_path(instance_id)
-        db = self._load_mods_db(inst_dir)
-        db["packs"][f"{project_type}:{filename}"] = record
-        self._save_mods_db(inst_dir, db)
+        with self._get_db_lock(str(inst_dir)):
+            db = self._load_mods_db(inst_dir)
+            db["packs"][f"{project_type}:{filename}"] = record
+            self._save_mods_db(inst_dir, db)
 
     def remove_pack_record(self, instance_id: str, project_type: str, filename: str) -> None:
         inst_dir = self._instance_path(instance_id)
-        db = self._load_mods_db(inst_dir)
-        base = filename[: -len(".disabled")] if filename.endswith(".disabled") else filename
-        db["packs"].pop(f"{project_type}:{filename}", None)
-        db["packs"].pop(f"{project_type}:{base}", None)
-        self._save_mods_db(inst_dir, db)
+        with self._get_db_lock(str(inst_dir)):
+            db = self._load_mods_db(inst_dir)
+            base = filename[: -len(".disabled")] if filename.endswith(".disabled") else filename
+            db["packs"].pop(f"{project_type}:{filename}", None)
+            db["packs"].pop(f"{project_type}:{base}", None)
+            self._save_mods_db(inst_dir, db)
 
     def sync_prism_index(self, instance_id: str, force: bool = False) -> bool:
         """Import metadata from Prism Launcher .index/*.pw.toml and jar manifests into .nova_mods.json."""
@@ -872,11 +893,134 @@ class InstanceManager:
             state["max"] = max(1, val)
 
         try:
-            mll.mrpack.install_mrpack(
-                str(pack),
-                str(mc_dir),
-                callback={"setStatus": set_status, "setProgress": set_progress, "setMax": set_max},
-            )
+            with zipfile.ZipFile(pack, "r") as zf:
+                with zf.open("modrinth.index.json", "r") as fh:
+                    mr_index = json.load(fh)
+
+                raw_files = mr_index.get("files", [])
+                file_list: list[dict[str, Any]] = []
+                for f in raw_files:
+                    env = f.get("env")
+                    if not env or env.get("client") == "required":
+                        file_list.append(f)
+
+                mc_root = mc_dir.resolve()
+                total_files = max(1, len(file_list))
+                if progress_cb:
+                    progress_cb(f"Скачивание модов модпака (0/{total_files})...", 0, total_files)
+
+                tls = threading.local()
+
+                def _worker_session() -> requests.Session:
+                    sess = getattr(tls, "session", None)
+                    if sess is None:
+                        sess = requests.Session()
+                        retry = Retry(
+                            total=2,
+                            backoff_factor=0.2,
+                            status_forcelist=(429, 500, 502, 503, 504),
+                            allowed_methods=("GET", "HEAD"),
+                        )
+                        adapter = HTTPAdapter(pool_connections=16, pool_maxsize=16, max_retries=retry)
+                        sess.mount("https://", adapter)
+                        sess.mount("http://", adapter)
+                        sess.headers.update({"User-Agent": "NovaPrismLauncher/1.0"})
+                        tls.session = sess
+                    return sess
+
+                def _download_mr_entry(entry: dict[str, Any]) -> None:
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise InterruptedError("Импорт модпака прерван.")
+                    rel = str(entry.get("path", "")).lstrip("/\\")
+                    out_path = (mc_root / rel).resolve()
+                    if mc_root != out_path and mc_root not in out_path.parents:
+                        raise ValueError(f"Недопустимый путь в модпаке: {rel}")
+                    out_path.parent.mkdir(parents=True, exist_ok=True)
+                    expected_sha1 = (entry.get("hashes") or {}).get("sha1", "").lower()
+
+                    if out_path.is_file() and expected_sha1:
+                        h_exist = hashlib.sha1()
+                        with out_path.open("rb") as ef:
+                            for buf in iter(lambda: ef.read(262144), b""):
+                                h_exist.update(buf)
+                        if h_exist.hexdigest().lower() == expected_sha1:
+                            return
+
+                    urls = [u for u in (entry.get("downloads") or []) if u]
+                    if not urls:
+                        return
+                    sess = _worker_session()
+                    last_exc: Exception | None = None
+                    for url in urls:
+                        if cancel_event is not None and cancel_event.is_set():
+                            raise InterruptedError("Импорт модпака прерван.")
+                        tmp = out_path.with_suffix(out_path.suffix + ".part")
+                        try:
+                            with sess.get(url, stream=True, timeout=30) as resp:
+                                resp.raise_for_status()
+                                h_dl = hashlib.sha1() if expected_sha1 else None
+                                with tmp.open("wb") as df:
+                                    for chunk in resp.iter_content(chunk_size=262144):
+                                        if cancel_event is not None and cancel_event.is_set():
+                                            df.close()
+                                            tmp.unlink(missing_ok=True)
+                                            raise InterruptedError("Импорт модпака прерван.")
+                                        if chunk:
+                                            df.write(chunk)
+                                            if h_dl is not None:
+                                                h_dl.update(chunk)
+                            if h_dl is not None and h_dl.hexdigest().lower() != expected_sha1:
+                                tmp.unlink(missing_ok=True)
+                                raise ValueError(f"SHA-1 mismatch for {rel}")
+                            tmp.replace(out_path)
+                            return
+                        except InterruptedError:
+                            raise
+                        except Exception as exc:
+                            tmp.unlink(missing_ok=True)
+                            last_exc = exc
+                    if last_exc is not None:
+                        raise last_exc
+
+                if file_list:
+                    done_cnt = 0
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+                        futures = [pool.submit(_download_mr_entry, f) for f in file_list]
+                        for fut in concurrent.futures.as_completed(futures):
+                            fut.result()
+                            done_cnt += 1
+                            if progress_cb and (done_cnt == total_files or done_cnt % 2 == 0 or total_files <= 12):
+                                progress_cb(f"Скачивание модов модпака ({done_cnt}/{total_files})...", done_cnt, total_files)
+
+                if cancel_event is not None and cancel_event.is_set():
+                    raise InterruptedError("Импорт модпака прерван.")
+                if progress_cb:
+                    progress_cb("Распаковка конфигов модпака...", total_files, total_files)
+
+                for zname in zf.namelist():
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise InterruptedError("Импорт модпака прерван.")
+                    if (not zname.startswith("overrides/") and not zname.startswith("client-overrides/")) or zf.getinfo(zname).file_size == 0:
+                        continue
+                    rel_override = zname[len("client-overrides/"):] if zname.startswith("client-overrides/") else zname[len("overrides/"):]
+                    out_path = (mc_root / rel_override).resolve()
+                    if mc_root != out_path and mc_root not in out_path.parents:
+                        continue
+                    out_path.parent.mkdir(parents=True, exist_ok=True)
+                    with zf.open(zname, "r") as zsrc, out_path.open("wb") as zdst:
+                        shutil.copyfileobj(zsrc, zdst, length=262144)
+
+            if cancel_event is not None and cancel_event.is_set():
+                raise InterruptedError("Импорт модпака прерван.")
+            mll_cb = {"setStatus": set_status, "setProgress": set_progress, "setMax": set_max}
+            mll.install.install_minecraft_version(mc_version, str(mc_dir), callback=mll_cb)
+            if loader in ("forge", "neoforge", "fabric", "quilt") and loader_version:
+                mll.mod_loader.get_mod_loader(loader).install(
+                    mc_version,
+                    str(mc_dir),
+                    loader_version=loader_version,
+                    callback=mll_cb,
+                )
             launch_ver = mll.mrpack.get_mrpack_launch_version(str(pack))
             self.update_instance(instance["id"], {"installed_version_id": launch_ver})
             return self.get_instance(instance["id"])

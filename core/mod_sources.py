@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from .config import load_settings
 from .instances import InstanceManager
@@ -70,10 +72,26 @@ CF_CATEGORY_MAP = {
 }
 
 
+def make_http_session(pool_size: int = 24, retries: int = 2) -> requests.Session:
+    """Create a persistent Keep-Alive HTTP session with connection pooling and retries."""
+    sess = requests.Session()
+    retry = Retry(
+        total=retries,
+        backoff_factor=0.2,
+        status_forcelist=(429, 500, 502, 503, 504),
+        allowed_methods=("GET", "HEAD", "POST"),
+    )
+    adapter = HTTPAdapter(pool_connections=pool_size, pool_maxsize=pool_size, max_retries=retry)
+    sess.mount("https://", adapter)
+    sess.mount("http://", adapter)
+    sess.headers.update({"User-Agent": USER_AGENT})
+    return sess
+
+
 def sha1_file(path: Path) -> str:
     h = hashlib.sha1()
     with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(65536), b""):
+        for chunk in iter(lambda: fh.read(262144), b""):
             h.update(chunk)
     return h.hexdigest()
 
@@ -202,16 +220,38 @@ class ModRepository:
 
     def __init__(self, instance_mgr: InstanceManager) -> None:
         self.instance_mgr = instance_mgr
-        self._session = requests.Session()
+        self._session = make_http_session(pool_size=32, retries=2)
+        self._thread_local = threading.local()
         self._search_cache: dict[tuple[Any, ...], tuple[float, dict[str, Any]]] = {}
+        self._details_cache: dict[tuple[str, str, str, str], tuple[float, dict[str, Any]]] = {}
+        self._cache_lock = threading.Lock()
+        self._inflight_locks: dict[tuple[str, str, str], threading.Lock] = {}
+        self._inflight_guard = threading.Lock()
         self._enrich_locks: dict[str, threading.Lock] = {}
         self._enriched_done: set[str] = set()
+
+    def _get_session(self) -> requests.Session:
+        """Return a thread-local persistent Keep-Alive session for safe parallel pooling."""
+        sess = getattr(self._thread_local, "session", None)
+        if sess is None:
+            sess = make_http_session(pool_size=16, retries=2)
+            self._thread_local.session = sess
+        return sess
+
+    def _get_inflight_lock(self, instance_id: str, source: str, project_id: str) -> threading.Lock:
+        key = (instance_id, source, str(project_id))
+        with self._inflight_guard:
+            lock = self._inflight_locks.get(key)
+            if lock is None:
+                lock = threading.Lock()
+                self._inflight_locks[key] = lock
+            return lock
 
     def _cf_get(self, path: str, params: dict[str, Any] | None = None, req_timeout: int = 10) -> dict[str, Any]:
         base, headers = _cf_base_and_headers()
         url = f"{base}{path}"
         try:
-            resp = self._session.get(url, params=params, headers=headers, timeout=req_timeout)
+            resp = self._get_session().get(url, params=params, headers=headers, timeout=req_timeout)
             if resp.status_code == 403:
                 raise RuntimeError(
                     "CurseForge шлюз временно вернул 403. Показаны результаты Modrinth — для прямого доступа добавьте CurseForge API Key в Настройках."
@@ -248,7 +288,8 @@ class ModRepository:
     ) -> dict[str, Any]:
         """Search Modrinth, CurseForge, or both in parallel with unified result cards."""
         cache_key = (query, source, project_type, mc_version, loader, category, sort, offset, limit, environment)
-        cached = self._search_cache.get(cache_key)
+        with self._cache_lock:
+            cached = self._search_cache.get(cache_key)
         if cached and time.time() - cached[0] < 30:
             return cached[1]
 
@@ -326,7 +367,8 @@ class ModRepository:
 
         payload = {"items": results, "total": total_hits, "has_more": has_more, "errors": errors}
         if not errors:
-            self._search_cache[cache_key] = (time.time(), payload)
+            with self._cache_lock:
+                self._search_cache[cache_key] = (time.time(), payload)
         return payload
 
     def _search_modrinth(
@@ -364,7 +406,7 @@ class ModRepository:
             "offset": offset,
             "limit": limit,
         }
-        resp = requests.get(f"{MODRINTH_API}/search", params=params, headers=_mr_headers(), timeout=TIMEOUT)
+        resp = self._get_session().get(f"{MODRINTH_API}/search", params=params, headers=_mr_headers(), timeout=TIMEOUT)
         resp.raise_for_status()
         payload = resp.json()
 
@@ -471,25 +513,45 @@ class ModRepository:
         loader: str = "",
     ) -> dict[str, Any]:
         """Fetch full project info, screenshots, and compatible downloadable versions."""
-        if source == "modrinth":
-            p_resp = requests.get(f"{MODRINTH_API}/project/{project_id}", headers=_mr_headers(), timeout=TIMEOUT)
-            p_resp.raise_for_status()
-            proj = p_resp.json()
+        cache_key = (source, str(project_id), mc_version or "", (loader or "").lower())
+        with self._cache_lock:
+            cached = self._details_cache.get(cache_key)
+        if cached and time.time() - cached[0] < 90:
+            return cached[1]
 
+        if source == "modrinth":
+            mr_headers = _mr_headers()
             v_params: dict[str, str] = {}
             if mc_version:
                 v_params["game_versions"] = json.dumps([mc_version])
-            if loader and loader != "vanilla" and proj.get("project_type") in ("mod", "modpack"):
+            use_loader_filter = bool(loader and loader != "vanilla")
+            if use_loader_filter:
                 v_params["loaders"] = json.dumps([loader.lower()])
 
-            v_resp = requests.get(
-                f"{MODRINTH_API}/project/{project_id}/version",
-                params=v_params,
-                headers=_mr_headers(),
-                timeout=TIMEOUT,
-            )
-            v_resp.raise_for_status()
-            versions_raw = v_resp.json()
+            def _fetch_mr_proj() -> dict[str, Any]:
+                r = self._get_session().get(f"{MODRINTH_API}/project/{project_id}", headers=mr_headers, timeout=TIMEOUT)
+                r.raise_for_status()
+                return r.json()
+
+            def _fetch_mr_vers(params_override: dict[str, str]) -> list[dict[str, Any]]:
+                r = self._get_session().get(
+                    f"{MODRINTH_API}/project/{project_id}/version",
+                    params=params_override,
+                    headers=mr_headers,
+                    timeout=TIMEOUT,
+                )
+                r.raise_for_status()
+                return r.json()
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                f_proj = pool.submit(_fetch_mr_proj)
+                f_vers = pool.submit(_fetch_mr_vers, v_params)
+                proj = f_proj.result()
+                versions_raw = f_vers.result()
+
+            if use_loader_filter and proj.get("project_type") not in ("mod", "modpack"):
+                v_params_no_loader = {"game_versions": json.dumps([mc_version])} if mc_version else {}
+                versions_raw = _fetch_mr_vers(v_params_no_loader)
 
             versions = []
             for v in versions_raw[:40]:
@@ -520,7 +582,7 @@ class ModRepository:
                 )
 
             gallery = [g.get("url") for g in proj.get("gallery", []) if g.get("url")]
-            return {
+            result = {
                 "source": "modrinth",
                 "id": proj["id"],
                 "slug": proj.get("slug", ""),
@@ -535,19 +597,29 @@ class ModRepository:
                 "url": f"https://modrinth.com/{proj.get('project_type', 'mod')}/{proj.get('slug', proj['id'])}",
                 "versions": versions,
             }
+            with self._cache_lock:
+                self._details_cache[cache_key] = (time.time(), result)
+            return result
 
-        # CurseForge
-        proj = self._cf_get(f"/mods/{project_id}").get("data", {})
+        # CurseForge — fetch metadata & files concurrently
         cf_class_rev = {v: k for k, v in CF_CLASS_MAP.items()}
-        cf_ptype = cf_class_rev.get(int(proj.get("classId") or 6), "mod")
-
         f_params: dict[str, Any] = {"pageSize": 40}
         if mc_version:
             f_params["gameVersion"] = mc_version
-        if loader and loader.lower() in CF_LOADER_MAP and cf_ptype in ("mod", "modpack"):
+        used_cf_loader = bool(loader and loader.lower() in CF_LOADER_MAP)
+        if used_cf_loader:
             f_params["modLoaderType"] = CF_LOADER_MAP[loader.lower()]
 
-        files_raw = self._cf_get(f"/mods/{project_id}/files", params=f_params).get("data", [])
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            f_proj = pool.submit(self._cf_get, f"/mods/{project_id}")
+            f_files = pool.submit(self._cf_get, f"/mods/{project_id}/files", f_params)
+            proj = f_proj.result().get("data", {})
+            files_raw = f_files.result().get("data", [])
+
+        cf_ptype = cf_class_rev.get(int(proj.get("classId") or 6), "mod")
+        if used_cf_loader and cf_ptype not in ("mod", "modpack"):
+            f_params.pop("modLoaderType", None)
+            files_raw = self._cf_get(f"/mods/{project_id}/files", params=f_params).get("data", [])
         if not files_raw and mc_version and cf_ptype == "world":
             f_params.pop("gameVersion", None)
             files_raw = self._cf_get(f"/mods/{project_id}/files", params=f_params).get("data", [])
@@ -593,7 +665,7 @@ class ModRepository:
         logo = proj.get("logo") or {}
         authors = proj.get("authors") or []
         gallery = [s.get("url") for s in (proj.get("screenshots") or []) if s.get("url")]
-        return {
+        result = {
             "source": "curseforge",
             "id": str(proj.get("id", project_id)),
             "slug": proj.get("slug", ""),
@@ -609,6 +681,9 @@ class ModRepository:
             "url": (proj.get("links") or {}).get("websiteUrl", ""),
             "versions": versions,
         }
+        with self._cache_lock:
+            self._details_cache[cache_key] = (time.time(), result)
+        return result
 
     def install_content(
         self,
@@ -803,60 +878,43 @@ class ModRepository:
         dest = target_dir / chosen["filename"]
         if progress_cb:
             progress_cb(f"Скачивание {details['title']} ({chosen['version_number']})...")
-        self._download_file(chosen["url"], dest, cancel_event=cancel_event)
-        actual_sha1 = sha1_file(dest)
+        with self._get_inflight_lock(instance_id, source, str(project_id)):
+            actual_sha1 = self._download_file(
+                chosen["url"],
+                dest,
+                cancel_event=cancel_event,
+                expected_sha1=chosen.get("sha1", ""),
+            )
 
-        record_payload = {
-            "source": source,
-            "project_id": str(project_id),
-            "slug": details.get("slug", ""),
-            "project_url": details.get("url", ""),
-            "project_name": details.get("title", chosen["filename"]),
-            "version_id": chosen["id"],
-            "version_number": chosen["version_number"],
-            "icon_url": details.get("icon_url", ""),
-            "author": details.get("author", ""),
-            "sha1": chosen.get("sha1") or actual_sha1,
-            "update_available": None,
-        }
-        if actual_type == "mod":
-            self.instance_mgr.record_installed_mod(instance_id, chosen["filename"], record_payload)
-        elif actual_type in ("resourcepack", "shader"):
-            self.instance_mgr.record_installed_pack(instance_id, actual_type, chosen["filename"], record_payload)
+            record_payload = {
+                "source": source,
+                "project_id": str(project_id),
+                "slug": details.get("slug", ""),
+                "project_url": details.get("url", ""),
+                "project_name": details.get("title", chosen["filename"]),
+                "version_id": chosen["id"],
+                "version_number": chosen["version_number"],
+                "icon_url": details.get("icon_url", ""),
+                "author": details.get("author", ""),
+                "sha1": chosen.get("sha1") or actual_sha1,
+                "update_available": None,
+            }
+            if actual_type == "mod":
+                self.instance_mgr.record_installed_mod(instance_id, chosen["filename"], record_payload)
+            elif actual_type in ("resourcepack", "shader"):
+                self.instance_mgr.record_installed_pack(instance_id, actual_type, chosen["filename"], record_payload)
 
         installed_deps: list[str] = []
-        if install_deps and actual_type == "mod":
-            cur_installed = self.instance_mgr.list_installed_mods(instance_id)
-            already_ids = {m.get("project_id") for m in cur_installed if m.get("project_id")}
-            already_keys: set[str] = set()
-            for m in cur_installed:
-                already_keys.update(_mod_identity_keys(m.get("project_name", ""), m.get("slug", ""), m.get("author", "")))
-            for dep_id in chosen.get("dependencies", []):
-                if cancel_event is not None and cancel_event.is_set():
-                    raise InterruptedError("Установка отменена.")
-                if str(dep_id) in already_ids:
-                    continue
-                try:
-                    dep_det = self.get_project_details(source=source, project_id=str(dep_id), mc_version=inst["mc_version"], loader=inst["loader"])
-                    dep_keys = set(_mod_identity_keys(dep_det.get("title", ""), dep_det.get("slug", ""), dep_det.get("author", "")))
-                    if dep_keys & already_keys:
-                        continue
-                    dep_res = self.install_content(
-                        instance_id=instance_id,
-                        source=source,
-                        project_id=str(dep_id),
-                        project_type="mod",
-                        install_deps=True,
-                        progress_cb=progress_cb,
-                        cancel_event=cancel_event,
-                        _visited=_visited,
-                    )
-                    if dep_res.get("installed"):
-                        installed_deps.append(dep_res["installed"])
-                except InterruptedError:
-                    raise
-                except Exception:
-                    pass
+        if install_deps and actual_type == "mod" and chosen.get("dependencies"):
+            installed_deps = self._install_dependencies_bfs(
+                instance_id=instance_id,
+                inst=inst,
+                source=source,
+                initial_dep_ids=chosen.get("dependencies", []),
+                visited=_visited,
+                progress_cb=progress_cb,
+                cancel_event=cancel_event,
+            )
 
         return {
             "installed": details.get("title", chosen["filename"]),
@@ -864,19 +922,159 @@ class ModRepository:
             "dependencies": installed_deps,
         }
 
-    def _download_file(self, url: str, dest: Path, cancel_event: Any = None) -> None:
-        with requests.get(url, stream=True, headers={"User-Agent": USER_AGENT}, timeout=30) as resp:
+    def _install_dependencies_bfs(
+        self,
+        instance_id: str,
+        inst: dict[str, Any],
+        source: str,
+        initial_dep_ids: list[str],
+        visited: set[str],
+        progress_cb: Callable[[str], None] | None = None,
+        cancel_event: Any = None,
+    ) -> list[str]:
+        """Resolve and download missing required dependencies concurrently wave-by-wave."""
+        installed_deps: list[str] = []
+        dep_lock = threading.Lock()
+        cur_installed = self.instance_mgr.list_installed_mods(instance_id)
+        already_ids: set[str] = {str(m.get("project_id")) for m in cur_installed if m.get("project_id")}
+        already_keys: set[str] = set()
+        for m in cur_installed:
+            already_keys.update(_mod_identity_keys(m.get("project_name", ""), m.get("slug", ""), m.get("author", "")))
+
+        mods_dir = self.instance_mgr.get_mc_dir(instance_id) / "mods"
+        mods_dir.mkdir(parents=True, exist_ok=True)
+
+        wave: list[str] = []
+        for raw_id in initial_dep_ids:
+            pid = str(raw_id or "").strip()
+            vkey = f"{source}:{pid}"
+            if not pid or pid in already_ids or vkey in visited or pid in wave:
+                continue
+            visited.add(vkey)
+            wave.append(pid)
+
+        def _install_one_dep(dep_id: str) -> tuple[str | None, list[str]]:
+            if cancel_event is not None and cancel_event.is_set():
+                raise InterruptedError("Установка отменена.")
+            with self._get_inflight_lock(instance_id, source, dep_id):
+                inst_dir = Path(inst["path"])
+                with self.instance_mgr._get_db_lock(str(inst_dir)):
+                    live_db = self.instance_mgr._load_mods_db(inst_dir).get("mods", {})
+                    if any(str(v.get("project_id", "")) == dep_id for v in live_db.values()):
+                        with dep_lock:
+                            already_ids.add(dep_id)
+                        return None, []
+                with dep_lock:
+                    if dep_id in already_ids:
+                        return None, []
+                dep_det = self.get_project_details(
+                    source=source,
+                    project_id=dep_id,
+                    mc_version=inst["mc_version"],
+                    loader=inst["loader"],
+                )
+                dep_keys = set(_mod_identity_keys(dep_det.get("title", ""), dep_det.get("slug", ""), dep_det.get("author", "")))
+                with dep_lock:
+                    if dep_id in already_ids or (dep_keys & already_keys):
+                        return None, []
+                versions = dep_det.get("versions", [])
+                if not versions:
+                    return None, []
+                dep_chosen = versions[0]
+                if dep_det.get("project_type", "mod") != "mod":
+                    return None, []
+
+                dest = mods_dir / dep_chosen["filename"]
+                if progress_cb:
+                    progress_cb(f"Скачивание зависимости {dep_det.get('title', dep_id)}...")
+                actual_sha1 = self._download_file(
+                    dep_chosen["url"],
+                    dest,
+                    cancel_event=cancel_event,
+                    expected_sha1=dep_chosen.get("sha1", ""),
+                )
+                self.instance_mgr.record_installed_mod(
+                    instance_id,
+                    dep_chosen["filename"],
+                    {
+                        "source": source,
+                        "project_id": dep_id,
+                        "slug": dep_det.get("slug", ""),
+                        "project_url": dep_det.get("url", ""),
+                        "project_name": dep_det.get("title", dep_chosen["filename"]),
+                        "version_id": dep_chosen["id"],
+                        "version_number": dep_chosen["version_number"],
+                        "icon_url": dep_det.get("icon_url", ""),
+                        "author": dep_det.get("author", ""),
+                        "sha1": dep_chosen.get("sha1") or actual_sha1,
+                        "update_available": None,
+                    },
+                )
+                with dep_lock:
+                    already_ids.add(dep_id)
+                    already_keys.update(dep_keys)
+                return dep_det.get("title", dep_chosen["filename"]), list(dep_chosen.get("dependencies", []))
+
+        depth = 0
+        while wave and depth < 6:
+            depth += 1
+            if cancel_event is not None and cancel_event.is_set():
+                raise InterruptedError("Установка отменена.")
+            next_wave_raw: list[str] = []
+            max_w = min(6, len(wave))
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max_w) as pool:
+                futures = [pool.submit(_install_one_dep, pid) for pid in wave]
+                for fut in concurrent.futures.as_completed(futures):
+                    try:
+                        title, sub_deps = fut.result()
+                        if title:
+                            installed_deps.append(title)
+                        next_wave_raw.extend(sub_deps)
+                    except InterruptedError:
+                        raise
+                    except Exception:
+                        pass
+
+            next_wave: list[str] = []
+            for raw_sub in next_wave_raw:
+                pid = str(raw_sub or "").strip()
+                vkey = f"{source}:{pid}"
+                with dep_lock:
+                    if not pid or pid in already_ids or vkey in visited or pid in next_wave:
+                        continue
+                    visited.add(vkey)
+                next_wave.append(pid)
+            wave = next_wave
+
+        return installed_deps
+
+    def _download_file(
+        self,
+        url: str,
+        dest: Path,
+        cancel_event: Any = None,
+        expected_sha1: str = "",
+    ) -> str:
+        exp = (expected_sha1 or "").strip().lower()
+        with self._get_session().get(url, stream=True, headers={"User-Agent": USER_AGENT}, timeout=30) as resp:
             resp.raise_for_status()
             tmp = dest.with_suffix(dest.suffix + ".part")
+            h = hashlib.sha1()
             with tmp.open("wb") as fh:
-                for chunk in resp.iter_content(chunk_size=65536):
+                for chunk in resp.iter_content(chunk_size=262144):
                     if cancel_event is not None and cancel_event.is_set():
                         fh.close()
                         tmp.unlink(missing_ok=True)
                         raise InterruptedError("Скачивание отменено.")
                     if chunk:
                         fh.write(chunk)
+                        h.update(chunk)
+            digest = h.hexdigest()
+            if exp and digest.lower() != exp:
+                tmp.unlink(missing_ok=True)
+                raise ValueError(f"Ошибка контрольной суммы SHA-1 для {dest.name}")
             tmp.replace(dest)
+            return digest
 
     # ---- Auto-Update Engine ----
 
@@ -903,7 +1101,7 @@ class ModRepository:
 
         if hash_to_mod and inst["loader"] != "vanilla":
             try:
-                resp = requests.post(
+                resp = self._get_session().post(
                     f"{MODRINTH_API}/version_files/update",
                     json={
                         "hashes": list(hash_to_mod.keys()),
@@ -949,11 +1147,10 @@ class ModRepository:
             except Exception:
                 pass
 
-        # 2. Check tracked CurseForge mods
-        for m in mods:
-            if m["source"] != "curseforge" or not m.get("project_id"):
-                continue
-            try:
+        # 2. Check tracked CurseForge mods in parallel
+        cf_mods = [m for m in mods if m["source"] == "curseforge" and m.get("project_id")]
+        if cf_mods:
+            def _check_one_cf(m: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any] | None]:
                 details = self.get_project_details(
                     source="curseforge",
                     project_id=m["project_id"],
@@ -964,7 +1161,7 @@ class ModRepository:
                 if versions:
                     latest = versions[0]
                     if str(latest["id"]) != str(m.get("version_id")):
-                        upd = {
+                        return m, {
                             "source": "curseforge",
                             "project_id": m["project_id"],
                             "version_id": latest["id"],
@@ -973,15 +1170,21 @@ class ModRepository:
                             "url": latest["url"],
                             "sha1": latest.get("sha1", ""),
                         }
-                        rec = db["mods"].get(m["base_filename"], {})
-                        rec["update_available"] = upd
-                        db["mods"][m["base_filename"]] = rec
-                        updates.append({"mod": m["base_filename"], **upd})
-                    else:
-                        if m["base_filename"] in db["mods"]:
-                            db["mods"][m["base_filename"]]["update_available"] = None
-            except Exception:
-                pass
+                return m, None
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(cf_mods))) as pool:
+                for fut in concurrent.futures.as_completed([pool.submit(_check_one_cf, m) for m in cf_mods]):
+                    try:
+                        m_item, upd = fut.result()
+                        if upd is not None:
+                            rec = db["mods"].get(m_item["base_filename"], {})
+                            rec["update_available"] = upd
+                            db["mods"][m_item["base_filename"]] = rec
+                            updates.append({"mod": m_item["base_filename"], **upd})
+                        elif m_item["base_filename"] in db["mods"]:
+                            db["mods"][m_item["base_filename"]]["update_available"] = None
+                    except Exception:
+                        pass
 
         self.instance_mgr._save_mods_db(inst_dir, db)
         return {
@@ -1013,7 +1216,7 @@ class ModRepository:
         if (source == "local" or not project_id) and mod_path.exists():
             file_hash = target.get("sha1") or sha1_file(mod_path)
             try:
-                resp = requests.post(
+                resp = self._get_session().post(
                     f"{MODRINTH_API}/version_files",
                     json={"hashes": [file_hash], "algorithm": "sha1"},
                     headers=_mr_headers(),
@@ -1130,45 +1333,63 @@ class ModRepository:
         instance_id: str,
         progress_cb: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
-        """Download and apply all pending mod updates for an instance."""
-        mods = self.instance_mgr.list_installed_mods(instance_id)
+        """Download and apply all pending mod updates for an instance concurrently."""
+        mods = [m for m in self.instance_mgr.list_installed_mods(instance_id) if m.get("update_available")]
+        if not mods:
+            return {
+                "updated_count": 0,
+                "updated": [],
+                "mods": self.instance_mgr.list_installed_mods(instance_id),
+            }
+
+        mc_dir = self.instance_mgr.get_mc_dir(instance_id)
+        mods_dir = mc_dir / "mods"
+        inst_dir = Path(self.instance_mgr.get_instance(instance_id)["path"])
         updated_names: list[str] = []
 
-        for m in mods:
-            upd = m.get("update_available")
-            if not upd:
-                continue
-            if progress_cb:
-                progress_cb(f"Обновление {m['project_name']} -> {upd['version_number']}...")
-            mc_dir = self.instance_mgr.get_mc_dir(instance_id)
-            mods_dir = mc_dir / "mods"
+        if progress_cb:
+            progress_cb(f"Загрузка обновлений (0/{len(mods)})...")
+
+        def _update_one(m: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], str]:
+            upd = m["update_available"]
             was_enabled = m["enabled"]
             old_path = mods_dir / m["filename"]
             new_filename = upd["filename"] if was_enabled else f"{upd['filename']}.disabled"
             dest = mods_dir / new_filename
-
-            self._download_file(upd["url"], dest)
+            actual_sha1 = self._download_file(upd["url"], dest, expected_sha1=upd.get("sha1", ""))
             if old_path.exists() and old_path != dest:
-                old_path.unlink()
+                old_path.unlink(missing_ok=True)
+            return m, upd, actual_sha1
 
-            inst_dir = Path(self.instance_mgr.get_instance(instance_id)["path"])
+        results: list[tuple[dict[str, Any], dict[str, Any], str]] = []
+        done = 0
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(mods))) as pool:
+            for fut in concurrent.futures.as_completed([pool.submit(_update_one, m) for m in mods]):
+                m_item, upd, actual_sha1 = fut.result()
+                results.append((m_item, upd, actual_sha1))
+                done += 1
+                if progress_cb:
+                    progress_cb(f"Обновление ({done}/{len(mods)}): {m_item['project_name']}...")
+
+        with self.instance_mgr._get_db_lock(str(inst_dir)):
             db = self.instance_mgr._load_mods_db(inst_dir)
-            old_rec = db["mods"].pop(m["base_filename"], {})
-            db["mods"][upd["filename"]] = {
-                "source": upd["source"],
-                "project_id": upd["project_id"],
-                "slug": old_rec.get("slug", ""),
-                "project_url": old_rec.get("project_url", ""),
-                "project_name": old_rec.get("project_name", m["project_name"]),
-                "version_id": upd["version_id"],
-                "version_number": upd["version_number"],
-                "icon_url": old_rec.get("icon_url", m.get("icon_url", "")),
-                "author": old_rec.get("author", m.get("author", "")),
-                "sha1": upd.get("sha1") or sha1_file(dest),
-                "update_available": None,
-            }
+            for m, upd, actual_sha1 in results:
+                old_rec = db["mods"].pop(m["base_filename"], {})
+                db["mods"][upd["filename"]] = {
+                    "source": upd["source"],
+                    "project_id": upd["project_id"],
+                    "slug": old_rec.get("slug", ""),
+                    "project_url": old_rec.get("project_url", ""),
+                    "project_name": old_rec.get("project_name", m["project_name"]),
+                    "version_id": upd["version_id"],
+                    "version_number": upd["version_number"],
+                    "icon_url": old_rec.get("icon_url", m.get("icon_url", "")),
+                    "author": old_rec.get("author", m.get("author", "")),
+                    "sha1": upd.get("sha1") or actual_sha1,
+                    "update_available": None,
+                }
+                updated_names.append(m["project_name"])
             self.instance_mgr._save_mods_db(inst_dir, db)
-            updated_names.append(m["project_name"])
 
         return {
             "updated_count": len(updated_names),
@@ -1592,48 +1813,68 @@ class ModRepository:
         disabled_count = 0
         deps_to_install: list[tuple[str, str]] = []  # (source, project_id)
 
-        for idx, it in enumerate(chosen, start=1):
+        def _migrate_one(it: dict[str, Any]) -> tuple[dict[str, Any], str]:
             if cancel_event is not None and cancel_event.is_set():
                 raise InterruptedError("Перенос прерван.")
-            if progress_cb:
-                progress_cb(f"Скачивание {it.get('target_project_name', it.get('project_name', ''))}...", idx, total_steps)
-
             old_filename = it.get("filename", "")
-            old_base = it.get("base_filename") or old_filename
             was_enabled = bool(it.get("enabled", True))
             new_base = it["target_filename"]
             dest_name = new_base if was_enabled else f"{new_base}.disabled"
             dest = mods_dir / dest_name
-
-            self._download_file(it["target_download_url"], dest, cancel_event=cancel_event)
-            actual_sha1 = sha1_file(dest)
-
+            actual_sha1 = self._download_file(
+                it["target_download_url"],
+                dest,
+                cancel_event=cancel_event,
+                expected_sha1=it.get("target_sha1", ""),
+            )
             if old_filename and old_filename != dest_name:
                 old_path = mods_dir / old_filename
                 if old_path.exists():
-                    old_path.unlink()
+                    old_path.unlink(missing_ok=True)
+            return it, actual_sha1
 
+        migrated_results: list[tuple[dict[str, Any], str]] = []
+        if chosen:
+            if progress_cb:
+                progress_cb(f"Скачивание модов (0/{total_steps})...", 0, total_steps)
+            done_m = 0
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(chosen))) as pool:
+                for fut in concurrent.futures.as_completed([pool.submit(_migrate_one, it) for it in chosen]):
+                    it_res, actual_sha1 = fut.result()
+                    migrated_results.append((it_res, actual_sha1))
+                    done_m += 1
+                    if progress_cb:
+                        progress_cb(
+                            f"Скачивание {it_res.get('target_project_name', it_res.get('project_name', ''))}...",
+                            done_m,
+                            total_steps,
+                        )
+
+        with self.instance_mgr._get_db_lock(str(inst_dir)):
             db = self.instance_mgr._load_mods_db(inst_dir)
-            db["mods"].pop(old_filename, None)
-            db["mods"].pop(old_base, None)
-            db["mods"][new_base] = {
-                "source": it.get("target_source", "modrinth"),
-                "project_id": str(it.get("target_project_id", "")),
-                "slug": it.get("target_slug", ""),
-                "project_url": it.get("target_url", ""),
-                "project_name": it.get("target_project_name") or it.get("project_name", new_base),
-                "version_id": str(it.get("target_version_id", "")),
-                "version_number": it.get("target_version_number", ""),
-                "icon_url": it.get("target_icon_url") or it.get("icon_url", ""),
-                "author": it.get("target_author", ""),
-                "sha1": it.get("target_sha1") or actual_sha1,
-                "update_available": None,
-            }
+            for it, actual_sha1 in migrated_results:
+                old_filename = it.get("filename", "")
+                old_base = it.get("base_filename") or old_filename
+                new_base = it["target_filename"]
+                db["mods"].pop(old_filename, None)
+                db["mods"].pop(old_base, None)
+                db["mods"][new_base] = {
+                    "source": it.get("target_source", "modrinth"),
+                    "project_id": str(it.get("target_project_id", "")),
+                    "slug": it.get("target_slug", ""),
+                    "project_url": it.get("target_url", ""),
+                    "project_name": it.get("target_project_name") or it.get("project_name", new_base),
+                    "version_id": str(it.get("target_version_id", "")),
+                    "version_number": it.get("target_version_number", ""),
+                    "icon_url": it.get("target_icon_url") or it.get("icon_url", ""),
+                    "author": it.get("target_author", ""),
+                    "sha1": it.get("target_sha1") or actual_sha1,
+                    "update_available": None,
+                }
+                migrated_count += 1
+                for dep_id in it.get("target_dependencies") or []:
+                    deps_to_install.append((it.get("target_source", "modrinth"), str(dep_id)))
             self.instance_mgr._save_mods_db(inst_dir, db)
-            migrated_count += 1
-
-            for dep_id in it.get("target_dependencies") or []:
-                deps_to_install.append((it.get("target_source", "modrinth"), str(dep_id)))
 
         # Disable missing/unselected old incompatible mods so Minecraft does not crash on boot
         selected_old = {it.get("filename") for it in chosen}
@@ -1651,41 +1892,27 @@ class ModRepository:
                         src_p.rename(dst_p)
                         disabled_count += 1
 
-        # Install missing required dependencies on new loader
+        # Install missing required dependencies on new loader concurrently
         deps_installed: list[str] = []
         if deps_to_install and tloader != "vanilla":
-            cur_installed = self.instance_mgr.list_installed_mods(instance_id)
-            already_ids = {str(m.get("project_id")) for m in cur_installed if m.get("project_id")}
-            already_keys: set[str] = set()
-            for m in cur_installed:
-                already_keys.update(_mod_identity_keys(m.get("project_name", ""), m.get("slug", ""), m.get("author", "")))
-            visited_deps: set[tuple[str, str]] = set()
+            inst_now = self.instance_mgr.get_instance(instance_id)
+            if target_mc_version:
+                inst_now = {**inst_now, "mc_version": target_mc_version, "loader": tloader}
+            by_src: dict[str, list[str]] = {}
             for d_src, d_pid in deps_to_install:
-                if (d_src, d_pid) in visited_deps or d_pid in already_ids:
-                    continue
-                visited_deps.add((d_src, d_pid))
-                try:
-                    inst_now = self.instance_mgr.get_instance(instance_id)
-                    dep_det = self.get_project_details(d_src, d_pid, mc_version=target_mc_version or inst_now["mc_version"], loader=tloader)
-                    dep_keys = set(_mod_identity_keys(dep_det.get("title", ""), dep_det.get("slug", ""), dep_det.get("author", "")))
-                    if dep_keys & already_keys or not dep_det.get("versions"):
-                        continue
-                    dep_res = self.install_content(
+                by_src.setdefault(d_src, []).append(d_pid)
+            visited_deps: set[str] = set()
+            for d_src, pids in by_src.items():
+                deps_installed.extend(
+                    self._install_dependencies_bfs(
                         instance_id=instance_id,
+                        inst=inst_now,
                         source=d_src,
-                        project_id=d_pid,
-                        project_type="mod",
-                        install_deps=True,
+                        initial_dep_ids=pids,
+                        visited=visited_deps,
                         cancel_event=cancel_event,
                     )
-                    if dep_res.get("installed"):
-                        deps_installed.append(dep_res["installed"])
-                        already_ids.add(d_pid)
-                        already_keys.update(dep_keys)
-                except InterruptedError:
-                    raise
-                except Exception:
-                    pass
+                )
 
         return {
             "migrated_count": migrated_count,
@@ -1912,13 +2139,19 @@ class ModRepository:
 
         installed: list[str] = []
         failed: list[str] = []
-
+        cleaned_deps: list[str] = []
         for dep in dep_ids:
             d_clean = str(dep or "").strip().lower()
-            if not d_clean:
-                continue
-            if progress_cb:
-                progress_cb(f"Поиск зависимости {d_clean}...")
+            if d_clean and d_clean not in cleaned_deps:
+                cleaned_deps.append(d_clean)
+
+        if not cleaned_deps:
+            return {"installed": installed, "failed": failed}
+
+        if progress_cb:
+            progress_cb(f"Поиск и установка зависимостей ({len(cleaned_deps)})...")
+
+        def _resolve_and_install_dep(d_clean: str) -> tuple[str, str | None]:
             pid = known_mr_ids.get(d_clean)
             src = "modrinth" if pid else ""
 
@@ -1950,10 +2183,17 @@ class ModRepository:
             if src and pid:
                 try:
                     r = self.install_content(instance_id=instance_id, source=src, project_id=pid, project_type="mod", install_deps=True, progress_cb=progress_cb)
-                    installed.append(r.get("installed") or d_clean)
-                    continue
+                    return d_clean, (r.get("installed") or d_clean)
                 except Exception:
                     pass
-            failed.append(d_clean)
+            return d_clean, None
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(cleaned_deps))) as pool:
+            for fut in concurrent.futures.as_completed([pool.submit(_resolve_and_install_dep, d) for d in cleaned_deps]):
+                d_clean, inst_name = fut.result()
+                if inst_name:
+                    installed.append(inst_name)
+                else:
+                    failed.append(d_clean)
 
         return {"installed": installed, "failed": failed}

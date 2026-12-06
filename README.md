@@ -7,7 +7,7 @@
   </p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-1.1.4-38bdf8?style=for-the-badge" alt="Version 1.1.4" />
+    <img src="https://img.shields.io/badge/version-1.1.5-38bdf8?style=for-the-badge" alt="Version 1.1.5" />
     <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-6ee7b7?style=for-the-badge&logo=windows" alt="Windows x64" />
     <img src="https://img.shields.io/badge/i18n-RU%20%7C%20EN-38bdf8?style=for-the-badge" alt="RU / EN" />
     <img src="https://img.shields.io/badge/license-MIT-93a3bc?style=for-the-badge" alt="MIT License" />
