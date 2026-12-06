@@ -6,8 +6,10 @@ import concurrent.futures
 import hashlib
 import json
 import re
+import shutil
 import threading
 import time
+import zipfile
 from pathlib import Path
 from typing import Any, Callable
 
@@ -28,6 +30,7 @@ CF_CLASS_MAP = {
     "modpack": 4471,
     "resourcepack": 12,
     "shader": 6552,
+    "world": 17,
 }
 
 CF_LOADER_MAP = {
@@ -245,8 +248,8 @@ class ModRepository:
         cf_offset = offset if source == "curseforge" else offset // 2
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-            fut_mr = pool.submit(run_mr) if source in ("all", "modrinth") else None
-            fut_cf = pool.submit(run_cf) if source in ("all", "curseforge") else None
+            fut_mr = pool.submit(run_mr) if (source in ("all", "modrinth") and project_type != "world") else None
+            fut_cf = pool.submit(run_cf) if (source in ("all", "curseforge") or project_type == "world") else None
 
             if fut_mr is not None:
                 try:
@@ -463,14 +466,19 @@ class ModRepository:
 
         # CurseForge
         proj = self._cf_get(f"/mods/{project_id}").get("data", {})
+        cf_class_rev = {v: k for k, v in CF_CLASS_MAP.items()}
+        cf_ptype = cf_class_rev.get(int(proj.get("classId") or 6), "mod")
 
         f_params: dict[str, Any] = {"pageSize": 40}
         if mc_version:
             f_params["gameVersion"] = mc_version
-        if loader and loader.lower() in CF_LOADER_MAP:
+        if loader and loader.lower() in CF_LOADER_MAP and cf_ptype in ("mod", "modpack"):
             f_params["modLoaderType"] = CF_LOADER_MAP[loader.lower()]
 
         files_raw = self._cf_get(f"/mods/{project_id}/files", params=f_params).get("data", [])
+        if not files_raw and mc_version and cf_ptype == "world":
+            f_params.pop("gameVersion", None)
+            files_raw = self._cf_get(f"/mods/{project_id}/files", params=f_params).get("data", [])
 
         versions = []
         rel_map = {1: "release", 2: "beta", 3: "alpha"}
@@ -524,7 +532,7 @@ class ModRepository:
             "icon_url": logo.get("thumbnailUrl") or logo.get("url") or "",
             "downloads": int(proj.get("downloadCount", 0)),
             "categories": [c.get("name", "") for c in (proj.get("categories") or [])],
-            "project_type": "mod",
+            "project_type": cf_ptype,
             "gallery": gallery[:8],
             "url": (proj.get("links") or {}).get("websiteUrl", ""),
             "versions": versions,
@@ -597,6 +605,100 @@ class ModRepository:
             return {"installed": details["title"], "instance": new_inst}
 
         mc_dir = self.instance_mgr.get_mc_dir(instance_id)
+        if actual_type == "world":
+            saves_dir = mc_dir / "saves"
+            saves_dir.mkdir(parents=True, exist_ok=True)
+            tmp_zip = mc_dir.parent / f".tmp_world_{chosen['id']}.zip"
+            if progress_cb:
+                progress_cb(f"Скачивание мира {details['title']}...")
+            self._download_file(chosen["url"], tmp_zip, cancel_event=cancel_event)
+            try:
+                safe_title = re.sub(r'[\\/:*?"<>|]+', "_", details.get("title") or Path(chosen["filename"]).stem).strip(" .") or "World"
+                with zipfile.ZipFile(tmp_zip, "r") as zf:
+                    names = [n for n in zf.namelist() if n and not n.startswith("__MACOSX/")]
+                    lvl_candidates = sorted(
+                        [n for n in names if n == "level.dat" or n.endswith("/level.dat")],
+                        key=lambda s: s.count("/"),
+                    )
+                    prefix = ""
+                    if lvl_candidates:
+                        first_lvl = lvl_candidates[0]
+                        if "/" in first_lvl:
+                            prefix = first_lvl.rsplit("/", 1)[0] + "/"
+                            top_folder = re.sub(r'[\\/:*?"<>|]+', "_", prefix.strip("/").split("/")[-1]).strip(" .")
+                            if top_folder:
+                                safe_title = top_folder
+
+                    # Remove previous world folder of the same CurseForge/Modrinth project if tracked
+                    for existing in self.instance_mgr.list_installed_catalog(instance_id):
+                        if (
+                            existing.get("project_type") == "world"
+                            and existing.get("project_id") == str(project_id)
+                            and existing.get("source") == source
+                        ):
+                            old_dir = saves_dir / existing["filename"]
+                            if old_dir.exists():
+                                shutil.rmtree(old_dir, ignore_errors=True)
+                            self.instance_mgr.remove_pack_record(instance_id, "world", existing["filename"])
+
+                    dest_folder = safe_title
+                    idx = 2
+                    while (saves_dir / dest_folder).exists():
+                        dest_folder = f"{safe_title} ({idx})"
+                        idx += 1
+                    dest_world = (saves_dir / dest_folder).resolve()
+                    dest_world.mkdir(parents=True, exist_ok=True)
+
+                    if progress_cb:
+                        progress_cb(f"Распаковка мира {details['title']}...")
+                    for info in zf.infolist():
+                        if cancel_event is not None and cancel_event.is_set():
+                            shutil.rmtree(dest_world, ignore_errors=True)
+                            raise InterruptedError("Установка мира отменена.")
+                        raw_name = info.filename
+                        if not raw_name or raw_name.startswith("__MACOSX/"):
+                            continue
+                        if prefix:
+                            if not raw_name.startswith(prefix):
+                                continue
+                            rel = raw_name[len(prefix):]
+                        else:
+                            rel = raw_name
+                        rel = rel.lstrip("/")
+                        if not rel:
+                            continue
+                        out_path = (dest_world / rel).resolve()
+                        if dest_world != out_path and dest_world not in out_path.parents:
+                            continue
+                        if info.is_dir():
+                            out_path.mkdir(parents=True, exist_ok=True)
+                        else:
+                            out_path.parent.mkdir(parents=True, exist_ok=True)
+                            with zf.open(info, "r") as src, open(out_path, "wb") as dst:
+                                shutil.copyfileobj(src, dst, length=131072)
+
+                record_payload = {
+                    "source": source,
+                    "project_id": str(project_id),
+                    "slug": details.get("slug", ""),
+                    "project_url": details.get("url", ""),
+                    "project_name": details.get("title", dest_folder),
+                    "version_id": chosen["id"],
+                    "version_number": chosen["version_number"],
+                    "icon_url": details.get("icon_url", ""),
+                    "author": details.get("author", ""),
+                    "sha1": chosen.get("sha1", ""),
+                    "update_available": None,
+                }
+                self.instance_mgr.record_installed_pack(instance_id, "world", dest_folder, record_payload)
+                return {
+                    "installed": details.get("title", dest_folder),
+                    "filename": dest_folder,
+                    "dependencies": [],
+                }
+            finally:
+                tmp_zip.unlink(missing_ok=True)
+
         folder_map = {
             "mod": "mods",
             "resourcepack": "resourcepacks",

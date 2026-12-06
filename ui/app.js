@@ -1576,7 +1576,7 @@ function renderModResults(items) {
           <span>by ${escapeHtml(m.author || "Unknown")} · ${UI_ICONS.download} ${formatNum(m.downloads)}</span>
           <div class="header-actions" style="gap:6px">
             <button class="btn btn-glass btn-sm" onclick="event.stopPropagation(); window.openModCardSite(${idx})" title="${en ? "Open project website" : "Открыть страницу на сайте"}">↗ ${en ? "Site" : "Сайт"}</button>
-            <button class="btn btn-glass btn-sm" onclick="event.stopPropagation(); window.addModToActivePreset(${idx})" title="Добавить в выбранный пресет">+ Пресет</button>
+            ${m.project_type === "mod" ? `<button class="btn btn-glass btn-sm" onclick="event.stopPropagation(); window.addModToActivePreset(${idx})" title="Добавить в выбранный пресет">+ Пресет</button>` : ""}
             ${actionBtns}
           </div>
         </div>
@@ -1703,6 +1703,7 @@ window.quickInstallMod = async (source, projectId, projectType) => {
     renderInstances();
     await refreshTargetInstalledCatalog();
     renderModResults(state.lastModItems);
+    if (projectType === "world" && state.detailInstanceId === targetId) await refreshDetailWorlds();
   } catch (e) {
     showToast(String(e), "error");
   }
@@ -1749,6 +1750,8 @@ window.openModDetail = async (source, projectId, projectType, allSources = null,
     const instPill = document.getElementById("md-installed-pill");
     const uninstBtn = document.getElementById("btn-md-uninstall");
     const instBtn = document.getElementById("btn-md-install");
+    const addPresetBtn = document.getElementById("btn-md-add-preset");
+    if (addPresetBtn) addPresetBtn.classList.toggle("hidden", (projectType || details.project_type) !== "mod");
     if (matchedInstalled) {
       instPill.textContent = matchedInstalled.version_number
         ? `✓ ${en ? "Installed" : "Установлено"} (${matchedInstalled.version_number})`
@@ -2560,7 +2563,17 @@ async function initApp() {
     };
   });
   ["mod-type-select", "mod-mc-version", "mod-loader-select", "mod-category-select", "mod-sort-select"].forEach((id) => {
-    document.getElementById(id).onchange = () => scheduleModSearch(true);
+    document.getElementById(id).onchange = () => {
+      if (id === "mod-type-select" && document.getElementById(id).value === "world" && state.filters.modSource === "modrinth") {
+        state.filters.modSource = "all";
+        const allBtn = document.querySelector('#mod-source-seg .seg-btn[data-val="all"]');
+        if (allBtn) {
+          document.querySelectorAll("#mod-source-seg .seg-btn").forEach((x) => x.classList.toggle("active", x === allBtn));
+          _syncSegmentedSlider(document.getElementById("mod-source-seg"), false);
+        }
+      }
+      scheduleModSearch(true);
+    };
   });
   document.getElementById("btn-mod-search").onclick = () => searchMods(true);
   document.getElementById("mod-search-input").onkeydown = (e) => {
@@ -2636,7 +2649,10 @@ async function initApp() {
       renderInstances();
       await refreshTargetInstalledCatalog(instId);
       renderModResults(state.lastModItems);
-      if (state.detailInstanceId === instId) await refreshDetailMods();
+      if (state.detailInstanceId === instId) {
+        await refreshDetailMods();
+        if (state.currentModDetail.project_type === "world") await refreshDetailWorlds();
+      }
     } catch (e) {
       showToast(String(e), "error");
     }

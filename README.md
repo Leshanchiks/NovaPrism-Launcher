@@ -34,7 +34,7 @@
 ### Основные возможности
 
 - **Сборки и лоадеры** — Vanilla, Fabric, Forge, NeoForge и Quilt. В параметрах сборки можно менять версию Minecraft и версию загрузчика. Импорт `.mrpack` и сборок из Prism Launcher (с подтягиванием метаданных, иконок и ссылок на моды).
-- **Каталог Modrinth и CurseForge** — поиск модов, модпаков, шейдеров и ресурспаков, установка зависимостей, отметка уже установленных модов, смена версии прямо из списка или каталога и переход на страницу мода на сайте.
+- **Каталог Modrinth и CurseForge** — поиск модов, модпаков, шейдеров, ресурспаков и миров, установка зависимостей, отметка уже установленных позиций, смена версии прямо из списка или каталога и переход на страницу проекта на сайте.
 - **Пресет новых сборок и `options.txt`** — общие параметры (RAM, разрешение, лоадер, прорисовка, FPS, FOV, графика, управление, звук), импорт настроек из существующей сборки и применение ко всем сборкам.
 - **Быстрый запуск и управление процессом** — готовые сборки запускаются без повторной проверки скачанных файлов; во время загрузки или запуска действие можно прервать, а запущенную игру перезапустить или закрыть из верхней панели.
 - **Миры, серверы и пресеты модов** — вход сразу в мир или на сервер (с проверкой пинга), ZIP-бэкапы миров и шаблоны сборок с подбором совместимых версий.
@@ -60,7 +60,7 @@
 ### Key Features
 
 - **Instances & Loaders** — Vanilla, Fabric, Forge, NeoForge, and Quilt. Switch Minecraft version and loader version in instance settings. Import `.mrpack` archives and Prism Launcher instances (with automatic metadata, icon, and project link resolution).
-- **Modrinth + CurseForge Catalog** — Search mods, modpacks, shaders, and resource packs, resolve dependencies, see installed status in the catalog, switch mod versions inline or from details, and open project pages directly on Modrinth or CurseForge.
+- **Modrinth + CurseForge Catalog** — Search mods, modpacks, shaders, resource packs, and worlds, resolve dependencies, see installed status in the catalog, switch mod versions inline or from details, and open project pages directly on Modrinth or CurseForge.
 - **Global Default Preset & `options.txt`** — Default RAM, resolution, loader, render distance, FPS, FOV, video settings, keybinds, and audio applied to new instances, plus one-click import from an instance or apply-to-all.
 - **Fast Launch & Process Controls** — Installed instances skip redundant re-verification on launch; cancel active launches or installs at any time, and restart or force-stop running instances from the top bar.
 - **Worlds, Servers & Mod Presets** — Quick Play into worlds or servers (with ping check), ZIP world backups, and reusable mod presets with compatibility resolution.

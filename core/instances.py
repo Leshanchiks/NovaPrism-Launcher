@@ -785,6 +785,26 @@ class InstanceManager:
                         "version_number": meta.get("version_number", ""),
                     }
                 )
+        saves_dir = mc_dir / "saves"
+        if saves_dir.exists():
+            for entry in sorted(saves_dir.iterdir(), key=lambda p: p.name.lower()):
+                if not entry.is_dir() or entry.name.startswith("."):
+                    continue
+                meta = packs_db.get(f"world:{entry.name}") or {}
+                items.append(
+                    {
+                        "project_type": "world",
+                        "filename": entry.name,
+                        "base_filename": entry.name,
+                        "enabled": True,
+                        "source": meta.get("source", "local"),
+                        "project_id": meta.get("project_id", ""),
+                        "slug": meta.get("slug", ""),
+                        "project_name": meta.get("project_name") or entry.name,
+                        "version_id": meta.get("version_id", ""),
+                        "version_number": meta.get("version_number", ""),
+                    }
+                )
         return items
 
     # ---- .mrpack & Prism Launcher Importer ----

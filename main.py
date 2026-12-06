@@ -664,9 +664,14 @@ class NovaAPI:
             self._instance_mgr.delete_mod(instance_id, filename)
         elif project_type in ("resourcepack", "shader"):
             mc_dir = self._instance_mgr.get_mc_dir(instance_id)
-            kind = "resourcepacks" if project_type == "resourcepack" else "shaderpacks"
-            world_tools.delete_pack(mc_dir, kind, filename)
+            world_tools.delete_pack(mc_dir, project_type, filename)
             self._instance_mgr.remove_pack_record(instance_id, project_type, filename)
+        elif project_type == "world":
+            saves_dir = (self._instance_mgr.get_mc_dir(instance_id) / "saves").resolve()
+            target_dir = (saves_dir / filename).resolve()
+            if saves_dir in target_dir.parents and target_dir.is_dir():
+                shutil.rmtree(target_dir, ignore_errors=True)
+            self._instance_mgr.remove_pack_record(instance_id, "world", filename)
         self._emit_instances_updated()
         return self._instance_mgr.list_installed_catalog(instance_id)
 
