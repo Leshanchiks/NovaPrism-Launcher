@@ -395,7 +395,7 @@ class GameLauncher:
             "uuid": creds["uuid"],
             "token": creds["token"],
             "launcherName": "NovaPrism",
-            "launcherVersion": "1.0.2",
+            "launcherVersion": "1.1.0",
             "executablePath": java_exe,
             "jvmArguments": jvm_args,
             "customResolution": True,

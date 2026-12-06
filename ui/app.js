@@ -36,7 +36,7 @@ const state = {
   activeScreenshot: null,
   lastLaunchInstanceId: "",
   deferHeavyMedia: Boolean(document.getElementById("splash-intro")),
-  appVersion: "1.0.2",
+  appVersion: "1.1.0",
   updateInfo: null,
   updateChecking: false,
   updateDownloading: false,
@@ -2199,7 +2199,7 @@ function applySettingsToUI(s) {
   document.getElementById("set-win-w").value = s.window_width || 1280;
   document.getElementById("set-win-h").value = s.window_height || 720;
   const aboutEl = document.getElementById("about-app-title");
-  if (aboutEl) aboutEl.textContent = `NovaPrism Launcher v${state.appVersion || "1.0.2"}`;
+  if (aboutEl) aboutEl.textContent = `NovaPrism Launcher v${state.appVersion || "1.1.0"}`;
   renderNewInstancePresetUI(s.new_instance_preset || {});
 }
 
