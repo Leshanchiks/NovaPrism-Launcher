@@ -505,8 +505,26 @@ input[type="range"]:active::-webkit-slider-thumb {
 }
 
 .update-modal-box {
-  width: min(520px, 92vw) !important;
-  max-width: 520px !important;
+  width: min(690px, 94vw) !important;
+  max-width: 690px !important;
+}
+.update-modal-footer {
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.update-modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+.update-modal-footer .btn {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .update-version-row {
