@@ -132,10 +132,11 @@ function formatNum(n) {
 
 function formatDuration(sec) {
   const s = Number(sec || 0);
-  if (s < 60) return `${s} сек`;
+  const en = _isEn();
+  if (s < 60) return en ? `${s}s` : `${s} сек`;
   const m = Math.floor(s / 60);
-  if (m < 60) return `${m} мин`;
-  return `${(m / 60).toFixed(1)} ч`;
+  if (m < 60) return en ? `${m}m` : `${m} мин`;
+  return en ? `${(m / 60).toFixed(1)}h` : `${(m / 60).toFixed(1)} ч`;
 }
 
 function steveFallbackSvg(name) {
@@ -426,16 +427,19 @@ function renderSidebarAccount() {
   }
   avatarBox.innerHTML = avatarHtml(active);
   nameEl.textContent = active.username;
-  typeEl.textContent = active.type === "microsoft" ? "Microsoft (Лицензия)" : "Offline профиль";
+  typeEl.textContent = active.type === "microsoft"
+    ? (_isEn() ? "Microsoft (Licensed)" : "Microsoft (Лицензия)")
+    : (_isEn() ? "Offline Profile" : "Offline профиль");
 }
 
 function renderAccounts() {
   const grid = document.getElementById("account-cards-grid");
+  const en = _isEn();
   if (!state.accounts.length) {
     grid.innerHTML = `
       <div class="empty-state" style="grid-column: 1/-1">
-        <h3>Пока нет карт аккаунтов</h3>
-        <p>Добавьте Offline-профиль в 1 клик (без Microsoft) или войдите через официальный Microsoft аккаунт.</p>
+        <h3>${en ? "No account cards yet" : "Пока нет карт аккаунтов"}</h3>
+        <p>${en ? "Create an Offline profile in 1 click or sign in with an official Microsoft account." : "Добавьте Offline-профиль в 1 клик (без Microsoft) или войдите через официальный Microsoft аккаунт."}</p>
       </div>`;
     return;
   }
@@ -448,7 +452,7 @@ function renderAccounts() {
       return `
       <div class="account-card theme-${escapeHtml(theme)} ${isActive ? "active" : ""}" style="--i:${Math.min(idx, 12)}">
         <div class="account-card-visual">
-          <div class="skin3d-stage" title="Перетащите мышкой для вращения 3D-скина">
+          <div class="skin3d-stage" title="${en ? "Drag to rotate 3D skin" : "Перетащите мышкой для вращения 3D-скина"}">
             <canvas class="skin3d-canvas" width="184" height="224" data-acc-idx="${idx}"></canvas>
             <span class="skin3d-hint">3D</span>
           </div>
@@ -456,7 +460,7 @@ function renderAccounts() {
             <div class="acc-name">${escapeHtml(acc.username)}</div>
             <div class="acc-badges">
               <span class="acc-type-pill ${isMsa ? "msa" : "offline"}">${isMsa ? "Microsoft" : "Offline"}</span>
-              ${isActive ? '<span class="acc-active-pill">Активен</span>' : ""}
+              ${isActive ? `<span class="acc-active-pill">${en ? "Active" : "Активен"}</span>` : ""}
             </div>
             <div class="acc-uuid" style="margin-top:6px">UUID: ${escapeHtml(acc.uuid)}</div>
           </div>
@@ -464,18 +468,18 @@ function renderAccounts() {
         <div class="acc-actions">
           ${
             !isActive
-              ? `<button class="btn btn-primary btn-sm" onclick="window.activateAccount('${escapeHtml(acc.id)}')">Выбрать</button>`
+              ? `<button class="btn btn-primary btn-sm" onclick="window.activateAccount('${escapeHtml(acc.id)}')">${en ? "Select" : "Выбрать"}</button>`
               : ""
           }
           ${
             isMsa
-              ? `<button class="btn btn-glass btn-sm" onclick="window.refreshMsAccount('${escapeHtml(acc.id)}')">Обновить токен</button>
-                 <button class="btn btn-glass btn-sm" onclick="window.uploadMojangSkin('${escapeHtml(acc.id)}', 'classic')">В Mojang</button>
-                 <button class="btn btn-glass btn-sm" onclick="window.uploadMojangSkin('${escapeHtml(acc.id)}', 'slim')" title="Тонкие руки (Alex)">В Mojang Slim</button>`
+              ? `<button class="btn btn-glass btn-sm" onclick="window.refreshMsAccount('${escapeHtml(acc.id)}')">${en ? "Refresh Token" : "Обновить токен"}</button>
+                 <button class="btn btn-glass btn-sm" onclick="window.uploadMojangSkin('${escapeHtml(acc.id)}', 'classic')">${en ? "To Mojang" : "В Mojang"}</button>
+                 <button class="btn btn-glass btn-sm" onclick="window.uploadMojangSkin('${escapeHtml(acc.id)}', 'slim')" title="${en ? "Slim arms (Alex)" : "Тонкие руки (Alex)"}">${en ? "To Mojang Slim" : "В Mojang Slim"}</button>`
               : ""
           }
-          <button class="btn btn-glass btn-sm" onclick="window.uploadAccountSkin('${escapeHtml(acc.id)}')">Скин (PNG)</button>
-          <button class="btn btn-danger btn-sm" onclick="window.deleteAccount('${escapeHtml(acc.id)}')">Удалить</button>
+          <button class="btn btn-glass btn-sm" onclick="window.uploadAccountSkin('${escapeHtml(acc.id)}')">${en ? "Skin (PNG)" : "Скин (PNG)"}</button>
+          <button class="btn btn-danger btn-sm" onclick="window.deleteAccount('${escapeHtml(acc.id)}')">${en ? "Delete" : "Удалить"}</button>
         </div>
       </div>`;
     })
@@ -493,7 +497,7 @@ window.activateAccount = async (id) => {
   try {
     const res = await api().set_active_account(id);
     window.novaOnAccountsUpdated(res);
-    showToast("Активный аккаунт переключён", "success");
+    showToast(_isEn() ? "Active account switched" : "Активный аккаунт переключён", "success");
   } catch (e) {
     showToast(String(e), "error");
   }
@@ -501,10 +505,10 @@ window.activateAccount = async (id) => {
 
 window.refreshMsAccount = async (id) => {
   try {
-    window.novaOnProgress("Обновление Microsoft токена...", 40, 100);
+    window.novaOnProgress(_isEn() ? "Refreshing Microsoft token..." : "Обновление Microsoft токена...", 40, 100);
     const res = await api().refresh_account(id);
     window.novaOnAccountsUpdated(res);
-    showToast("Токен Microsoft обновлён", "success");
+    showToast(_isEn() ? "Microsoft token refreshed" : "Токен Microsoft обновлён", "success");
   } catch (e) {
     showToast(String(e), "error");
   } finally {
@@ -516,7 +520,7 @@ window.deleteAccount = async (id) => {
   try {
     const res = await api().remove_account(id);
     window.novaOnAccountsUpdated(res);
-    showToast("Карта аккаунта удалена", "info");
+    showToast(_isEn() ? "Account card removed" : "Карта аккаунта удалена", "info");
   } catch (e) {
     showToast(String(e), "error");
   }
@@ -527,7 +531,7 @@ window.uploadAccountSkin = async (id) => {
     const res = await api().pick_account_skin(id);
     if (res) {
       window.novaOnAccountsUpdated(res);
-      showToast("Локальный скин профиля обновлён", "success");
+      showToast(_isEn() ? "Local profile skin updated" : "Локальный скин профиля обновлён", "success");
     }
   } catch (e) {
     showToast(String(e), "error");
@@ -536,11 +540,16 @@ window.uploadAccountSkin = async (id) => {
 
 window.uploadMojangSkin = async (id, variant = "classic") => {
   try {
-    window.novaOnProgress("Загрузка скина в Mojang...", 50, 100);
+    window.novaOnProgress(_isEn() ? "Uploading skin to Mojang..." : "Загрузка скина в Mojang...", 50, 100);
     const res = await api().upload_mojang_skin(id, variant);
     if (res) {
       window.novaOnAccountsUpdated(res);
-      showToast(`Скин успешно загружен в профиль Mojang (${variant})!`, "success");
+      showToast(
+        _isEn()
+          ? `Skin uploaded to Mojang profile (${variant})!`
+          : `Скин успешно загружен в профиль Mojang (${variant})!`,
+        "success"
+      );
     }
   } catch (e) {
     showToast(String(e), "error");
@@ -653,24 +662,24 @@ function renderInstances() {
             ${instIconHtml(hero)}
           </div>
           <div>
-            <div class="hero-kicker">${isLaunching ? (en ? "Preparing launch..." : "Подготовка / установка...") : (hero.last_played ? "Недавняя сборка" : "Готово к запуску")}</div>
+            <div class="hero-kicker">${isLaunching ? (en ? "Preparing launch..." : "Подготовка / установка...") : (hero.last_played ? (en ? "Recent Instance" : "Недавняя сборка") : (en ? "Ready to Play" : "Готово к запуску"))}</div>
             <div class="hero-title">${escapeHtml(hero.name)}</div>
             <div class="hero-meta">
               <span class="loader-badge">${escapeHtml(hero.loader.toUpperCase())}</span>
               <span>Minecraft ${escapeHtml(hero.mc_version)}</span>
-              <span>• ${hero.mods_enabled || 0} модов</span>
-              ${hero.play_seconds ? `<span>• В игре: ${formatDuration(hero.play_seconds)}</span>` : ""}
+              <span>• ${hero.mods_enabled || 0} ${en ? "mods" : "модов"}</span>
+              ${hero.play_seconds ? `<span>• ${en ? "Playtime:" : "В игре:"} ${formatDuration(hero.play_seconds)}</span>` : ""}
             </div>
           </div>
         </div>
         <div class="hero-actions">
-          <button class="btn btn-glass" onclick="window.openInstanceDetail('${escapeHtml(hero.id)}')">Моды и настройки</button>
+          <button class="btn btn-glass" onclick="window.openInstanceDetail('${escapeHtml(hero.id)}')">${en ? "Mods & Settings" : "Моды и настройки"}</button>
           ${
             isRunning
-              ? `<button class="btn btn-danger btn-play-hero" onclick="window.stopGame('${escapeHtml(hero.id)}')">${UI_ICONS.stop} Остановить</button>`
+              ? `<button class="btn btn-danger btn-play-hero" onclick="window.stopGame('${escapeHtml(hero.id)}')">${UI_ICONS.stop} ${en ? "Stop" : "Остановить"}</button>`
               : isLaunching
                 ? `<button class="btn btn-danger-soft btn-play-hero" onclick="window.cancelInstanceLaunch('${escapeHtml(hero.id)}')">✕ ${en ? "Cancel" : "Прервать"}</button>`
-                : `<button class="btn btn-primary btn-play-hero" onclick="window.playInstance('${escapeHtml(hero.id)}')">${UI_ICONS.play} Играть</button>`
+                : `<button class="btn btn-primary btn-play-hero" onclick="window.playInstance('${escapeHtml(hero.id)}')">${UI_ICONS.play} ${en ? "Play" : "Играть"}</button>`
           }
         </div>
       </div>`;
@@ -678,18 +687,18 @@ function renderInstances() {
     heroBox.innerHTML = "";
   }
 
+  const en = _isEn();
   if (!filtered.length) {
     grid.innerHTML = `
       <div class="empty-state" style="grid-column: 1/-1">
         <img src="assets/novaprism.svg" alt="" style="width:48px;height:48px;margin-bottom:10px;opacity:0.9;" />
-        <h3>${state.instances.length ? "Ничего не найдено" : "Создайте свою первую сборку"}</h3>
-        <p>Нажмите «Создать сборку», импортируйте .mrpack или перенесите сборки из Prism Launcher.</p>
+        <h3>${state.instances.length ? (en ? "Nothing found" : "Ничего не найдено") : (en ? "Create your first instance" : "Создайте свою первую сборку")}</h3>
+        <p>${en ? "Click «Create Instance», import a .mrpack, or import from Prism Launcher." : "Нажмите «Создать сборку», импортируйте .mrpack или перенесите сборки из Prism Launcher."}</p>
       </div>`;
     bindBannerHoverVideos();
     return;
   }
 
-  const en = _isEn();
   grid.innerHTML = filtered
     .map((inst, idx) => {
       const isRunning = state.runningInstances.includes(inst.id);
@@ -699,27 +708,27 @@ function renderInstances() {
         ${instAmbientHtml(inst)}
         <div class="inst-banner cover-${escapeHtml(inst.cover || "emerald")}">
           ${instBannerHtml(inst)}
-          <div class="inst-cube ${instIconClass(inst)}" title="Изменить иконку" onclick="window.openInstanceDetail('${escapeHtml(inst.id)}', 'settings')" style="cursor:pointer">${instIconHtml(inst)}</div>
+          <div class="inst-cube ${instIconClass(inst)}" title="${en ? "Change icon" : "Изменить иконку"}" onclick="window.openInstanceDetail('${escapeHtml(inst.id)}', 'settings')" style="cursor:pointer">${instIconHtml(inst)}</div>
           <span class="loader-badge">${escapeHtml(inst.loader)}</span>
-          <button type="button" class="banner-edit-btn" title="Сменить баннер (Фото / GIF / Видео)" onclick="event.stopPropagation(); window.quickPickBanner('${escapeHtml(inst.id)}')">${UI_ICONS.image}</button>
+          <button type="button" class="banner-edit-btn" title="${en ? "Change Banner (Photo / GIF / Video)" : "Сменить баннер (Фото / GIF / Видео)"}" onclick="event.stopPropagation(); window.quickPickBanner('${escapeHtml(inst.id)}')">${UI_ICONS.image}</button>
         </div>
         <div class="inst-body">
           <div class="inst-title" title="${escapeHtml(inst.name)}">${escapeHtml(inst.name)}</div>
           <div class="inst-sub">
             <span>MC ${escapeHtml(inst.mc_version)}</span>
-            <span>• ${inst.mods_enabled || 0} модов</span>
+            <span>• ${inst.mods_enabled || 0} ${en ? "mods" : "модов"}</span>
             ${inst.play_seconds ? `<span>• ${formatDuration(inst.play_seconds)}</span>` : ""}
           </div>
           <div class="inst-actions">
             ${
               isRunning
-                ? `<button class="btn btn-danger btn-sm btn-play" onclick="window.stopGame('${escapeHtml(inst.id)}')">${UI_ICONS.stop} Стоп</button>`
+                ? `<button class="btn btn-danger btn-sm btn-play" onclick="window.stopGame('${escapeHtml(inst.id)}')">${UI_ICONS.stop} ${en ? "Stop" : "Стоп"}</button>`
                 : isLaunching
                   ? `<button class="btn btn-danger-soft btn-sm btn-play" onclick="window.cancelInstanceLaunch('${escapeHtml(inst.id)}')">✕ ${en ? "Cancel" : "Прервать"}</button>`
-                  : `<button class="btn btn-primary btn-sm btn-play" onclick="window.playInstance('${escapeHtml(inst.id)}')">${UI_ICONS.play} Играть</button>`
+                  : `<button class="btn btn-primary btn-sm btn-play" onclick="window.playInstance('${escapeHtml(inst.id)}')">${UI_ICONS.play} ${en ? "Play" : "Играть"}</button>`
             }
-            <button class="btn btn-glass btn-sm" onclick="window.openInstanceDetail('${escapeHtml(inst.id)}', 'mods')">Моды</button>
-            <button class="btn btn-glass btn-sm" title="Настройки сборки" onclick="window.openInstanceDetail('${escapeHtml(inst.id)}', 'settings')">${UI_ICONS.gear}</button>
+            <button class="btn btn-glass btn-sm" onclick="window.openInstanceDetail('${escapeHtml(inst.id)}', 'mods')">${en ? "Mods" : "Моды"}</button>
+            <button class="btn btn-glass btn-sm" title="${en ? "Instance Settings" : "Настройки сборки"}" onclick="window.openInstanceDetail('${escapeHtml(inst.id)}', 'settings')">${UI_ICONS.gear}</button>
           </div>
         </div>
       </div>`;
@@ -735,7 +744,7 @@ window.quickPickBanner = async (instId) => {
       state.instances = await api().list_instances();
       renderInstances();
       if (state.detailInstanceId === instId) renderDetailBannerPreview(updated);
-      showToast("Баннер сборки обновлён!", "success");
+      showToast(_isEn() ? "Instance banner updated!" : "Баннер сборки обновлён!", "success");
     }
   } catch (e) {
     showToast(String(e), "error");
@@ -797,9 +806,10 @@ function _renderRichSelect(selectEl, btnId, menuId, items, getTitle, getSub, emp
 function renderTargetInstanceSelect() {
   const sel = document.getElementById("mod-target-instance");
   const prev = sel.value;
+  const emptyInstLbl = _isEn() ? "No instances" : "Нет сборок";
   if (!state.instances.length) {
-    sel.innerHTML = `<option value="">Нет сборок</option>`;
-    _renderRichSelect(sel, "btn-target-instance", "menu-target-instance", [], () => "", () => "", "Нет сборок");
+    sel.innerHTML = `<option value="">${emptyInstLbl}</option>`;
+    _renderRichSelect(sel, "btn-target-instance", "menu-target-instance", [], () => "", () => "", emptyInstLbl);
     return;
   }
   sel.innerHTML = state.instances
@@ -815,7 +825,7 @@ function renderTargetInstanceSelect() {
     state.instances,
     (i) => `${i.name} (${i.mc_version} · ${i.loader})`,
     (i) => `Minecraft ${i.mc_version} · ${i.loader}`,
-    "Нет сборок"
+    emptyInstLbl
   );
   syncModFiltersWithTarget();
   const impSel = document.getElementById("preset-import-inst-select");
@@ -859,9 +869,10 @@ window.playInstance = async (id, quickWorld = "", quickServer = "") => {
     state.lastLaunchInstanceId = id;
     const ok = await api().launch_instance(id, quickWorld, quickServer);
     if (!ok) return;
-    if (quickWorld) showToast(`Быстрый вход в мир «${quickWorld}»`, "info");
-    else if (quickServer) showToast(`Подключение к ${quickServer}`, "info");
-    else showToast("Запуск Minecraft начат", "info");
+    const en = _isEn();
+    if (quickWorld) showToast(en ? `Quick joining world «${quickWorld}»` : `Быстрый вход в мир «${quickWorld}»`, "info");
+    else if (quickServer) showToast(en ? `Connecting to ${quickServer}` : `Подключение к ${quickServer}`, "info");
+    else showToast(en ? "Launching Minecraft..." : "Запуск Minecraft начат", "info");
   } catch (e) {
     showToast(String(e), "error");
   }
@@ -907,29 +918,30 @@ async function refreshDetailLoaderVersions(preferredVer = "") {
 
   const loader = (loaderSel.value || "vanilla").toLowerCase();
   const mc = mcSel.value || "";
+  const en = _isEn();
   if (loader === "vanilla") {
     field.classList.add("hidden");
-    verSel.innerHTML = `<option value="">Нет</option>`;
+    verSel.innerHTML = `<option value="">${en ? "None" : "Нет"}</option>`;
     return;
   }
 
   field.classList.remove("hidden");
-  verSel.innerHTML = `<option value="">Загрузка версий...</option>`;
+  verSel.innerHTML = `<option value="">${en ? "Loading versions..." : "Загрузка версий..."}</option>`;
   const reqId = ++_detailLoaderVerReq;
   try {
     const vers = (await api().get_loader_versions(loader, mc)) || [];
     if (reqId !== _detailLoaderVerReq) return;
     if (!vers.length) {
       verSel.innerHTML = preferredVer
-        ? `<option value="${escapeHtml(preferredVer)}">${escapeHtml(preferredVer)} (Текущая)</option>`
-        : `<option value="">Нет доступных версий</option>`;
+        ? `<option value="${escapeHtml(preferredVer)}">${escapeHtml(preferredVer)} (${en ? "Current" : "Текущая"})</option>`
+        : `<option value="">${en ? "No versions available" : "Нет доступных версий"}</option>`;
       return;
     }
     const list = [...vers];
     if (preferredVer && !list.includes(preferredVer)) list.unshift(preferredVer);
     verSel.innerHTML = list
       .map((v, i) => {
-        const tag = v === preferredVer ? " (Текущая)" : (i === 0 ? " (Рекомендуемая)" : "");
+        const tag = v === preferredVer ? (en ? " (Current)" : " (Текущая)") : (i === 0 ? (en ? " (Recommended)" : " (Рекомендуемая)") : "");
         return `<option value="${escapeHtml(v)}">${escapeHtml(v)}${tag}</option>`;
       })
       .join("");
@@ -938,7 +950,7 @@ async function refreshDetailLoaderVersions(preferredVer = "") {
     if (reqId !== _detailLoaderVerReq) return;
     verSel.innerHTML = preferredVer
       ? `<option value="${escapeHtml(preferredVer)}">${escapeHtml(preferredVer)}</option>`
-      : `<option value="">Последняя стабильная</option>`;
+      : `<option value="">${en ? "Latest Stable" : "Последняя стабильная"}</option>`;
   }
 }
 
@@ -994,7 +1006,7 @@ window.openInstanceDetail = async (id, initialTab = "mods") => {
     state.instances = await api().list_instances();
     renderInstances();
     renderTargetInstanceSelect();
-    showToast("Иконка сборки обновлена", "success");
+    showToast(_isEn() ? "Instance icon updated" : "Иконка сборки обновлена", "success");
   });
 
   document.querySelectorAll("#modal-instance-detail .tab-btn").forEach((b) => {
@@ -1021,16 +1033,17 @@ function formatBytes(bytes) {
 
 async function refreshDetailWorlds() {
   if (!state.detailInstanceId) return;
+  const en = _isEn();
   const wBox = document.getElementById("detail-worlds-list");
   const bBox = document.getElementById("detail-backups-list");
-  wBox.innerHTML = `<div class="muted">Загрузка миров...</div>`;
+  wBox.innerHTML = `<div class="muted">${en ? "Loading worlds..." : "Загрузка миров..."}</div>`;
   try {
     const [worlds, backups] = await Promise.all([
       api().list_worlds(state.detailInstanceId),
       api().list_world_backups(state.detailInstanceId, ""),
     ]);
     if (!worlds.length) {
-      wBox.innerHTML = `<div class="empty-state"><h3>Миров пока нет</h3><p>Запустите сборку и создайте первый мир, чтобы управлять им и делать бэкапы отсюда.</p></div>`;
+      wBox.innerHTML = `<div class="empty-state"><h3>${en ? "No worlds yet" : "Миров пока нет"}</h3><p>${en ? "Launch the instance and create your first world to manage it and make backups here." : "Запустите сборку и создайте первый мир, чтобы управлять им и делать бэкапы отсюда."}</p></div>`;
     } else {
       wBox.innerHTML = worlds
         .map(
@@ -1040,19 +1053,19 @@ async function refreshDetailWorlds() {
             ${w.icon_url ? `<img class="entity-thumb" src="${escapeHtml(w.icon_url)}" alt="" />` : `<div class="entity-thumb">${INSTANCE_ICONS.compass}</div>`}
             <div class="entity-meta">
               <div class="entity-title">${escapeHtml(w.name)}</div>
-              <div class="entity-sub">${escapeHtml(w.gamemode)} · Папка: ${escapeHtml(w.folder)} · Бэкапов: ${w.backup_count || 0}</div>
+              <div class="entity-sub">${escapeHtml(w.gamemode)} · ${en ? "Folder:" : "Папка:"} ${escapeHtml(w.folder)} · ${en ? "Backups:" : "Бэкапов:"} ${w.backup_count || 0}</div>
             </div>
           </div>
           <div class="header-actions" style="gap:6px">
-            <button class="btn btn-glass btn-sm" onclick="window.backupWorld('${escapeHtml(w.folder)}')">+ Бэкап</button>
-            <button class="btn btn-primary btn-sm" onclick="closeModal('modal-instance-detail'); window.playInstance('${escapeHtml(state.detailInstanceId)}', '${escapeHtml(w.folder)}', '')">${UI_ICONS.play} Играть</button>
+            <button class="btn btn-glass btn-sm" onclick="window.backupWorld('${escapeHtml(w.folder)}')">${en ? "+ Backup" : "+ Бэкап"}</button>
+            <button class="btn btn-primary btn-sm" onclick="closeModal('modal-instance-detail'); window.playInstance('${escapeHtml(state.detailInstanceId)}', '${escapeHtml(w.folder)}', '')">${UI_ICONS.play} ${en ? "Play" : "Играть"}</button>
           </div>
         </div>`
         )
         .join("");
     }
     if (!backups.length) {
-      bBox.innerHTML = `<div class="muted" style="padding:6px 0">Бэкапов пока нет. Нажмите «+ Бэкап» рядом с миром.</div>`;
+      bBox.innerHTML = `<div class="muted" style="padding:6px 0">${en ? "No backups yet. Click «+ Backup» next to a world." : "Бэкапов пока нет. Нажмите «+ Бэкап» рядом с миром."}</div>`;
     } else {
       bBox.innerHTML = backups
         .map(
@@ -1066,7 +1079,7 @@ async function refreshDetailWorlds() {
             </div>
           </div>
           <div class="header-actions" style="gap:6px">
-            <button class="btn btn-glass btn-sm" onclick="window.restoreWorldBackup('${escapeHtml(b.filename)}')">Восстановить</button>
+            <button class="btn btn-glass btn-sm" onclick="window.restoreWorldBackup('${escapeHtml(b.filename)}')">${en ? "Restore" : "Восстановить"}</button>
             <button class="btn btn-danger btn-sm" onclick="window.deleteWorldBackup('${escapeHtml(b.filename)}')">✕</button>
           </div>
         </div>`
@@ -1079,10 +1092,11 @@ async function refreshDetailWorlds() {
 }
 
 window.backupWorld = async (folder) => {
+  const en = _isEn();
   try {
-    window.novaOnProgress(`Архивация мира «${folder}»...`, 40, 100);
+    window.novaOnProgress(en ? `Archiving world «${folder}»...` : `Архивация мира «${folder}»...`, 40, 100);
     const res = await api().create_world_backup(state.detailInstanceId, folder);
-    showToast(`Бэкап создан: ${res.filename}`, "success");
+    showToast(en ? `Backup created: ${res.filename}` : `Бэкап создан: ${res.filename}`, "success");
     await refreshDetailWorlds();
   } catch (e) {
     showToast(String(e), "error");
@@ -1094,7 +1108,7 @@ window.backupWorld = async (folder) => {
 window.restoreWorldBackup = async (filename) => {
   try {
     const folder = await api().restore_world_backup(state.detailInstanceId, filename);
-    showToast(`Мир «${folder}» восстановлен из бэкапа`, "success");
+    showToast(_isEn() ? `World «${folder}» restored from backup` : `Мир «${folder}» восстановлен из бэкапа`, "success");
     await refreshDetailWorlds();
   } catch (e) {
     showToast(String(e), "error");
@@ -1103,18 +1117,19 @@ window.restoreWorldBackup = async (filename) => {
 
 window.deleteWorldBackup = async (filename) => {
   await api().delete_world_backup(state.detailInstanceId, filename);
-  showToast("Бэкап удалён", "info");
+  showToast(_isEn() ? "Backup deleted" : "Бэкап удалён", "info");
   await refreshDetailWorlds();
 };
 
 async function refreshDetailServers() {
   if (!state.detailInstanceId) return;
+  const en = _isEn();
   const box = document.getElementById("detail-servers-list");
-  box.innerHTML = `<div class="muted">Пингуем серверы из servers.dat...</div>`;
+  box.innerHTML = `<div class="muted">${en ? "Pinging servers from servers.dat..." : "Пингуем серверы из servers.dat..."}</div>`;
   try {
     const servers = await api().list_servers_with_ping(state.detailInstanceId);
     if (!servers.length) {
-      box.innerHTML = `<div class="empty-state"><h3>Серверы не найдены</h3><p>Добавьте серверы в мультиплеере Minecraft — они автоматически появятся здесь с онлайном и быстрым входом.</p></div>`;
+      box.innerHTML = `<div class="empty-state"><h3>${en ? "No servers found" : "Серверы не найдены"}</h3><p>${en ? "Add servers in Minecraft multiplayer — they will appear here with online status and quick join." : "Добавьте серверы в мультиплеере Minecraft — они автоматически появятся здесь с онлайном и быстрым входом."}</p></div>`;
       return;
     }
     box.innerHTML = servers
@@ -1132,8 +1147,8 @@ async function refreshDetailServers() {
             </div>
           </div>
           <div class="header-actions" style="gap:8px">
-            <span class="ping-pill ${online ? "" : "offline"}">${online ? `${p.players_online}/${p.players_max} · ${p.latency_ms} ms` : "Офлайн"}</span>
-            <button class="btn btn-primary btn-sm" onclick="closeModal('modal-instance-detail'); window.playInstance('${escapeHtml(state.detailInstanceId)}', '', '${escapeHtml(s.ip)}')">${UI_ICONS.play} Подключиться</button>
+            <span class="ping-pill ${online ? "" : "offline"}">${online ? `${p.players_online}/${p.players_max} · ${p.latency_ms} ms` : (en ? "Offline" : "Офлайн")}</span>
+            <button class="btn btn-primary btn-sm" onclick="closeModal('modal-instance-detail'); window.playInstance('${escapeHtml(state.detailInstanceId)}', '', '${escapeHtml(s.ip)}')">${UI_ICONS.play} ${en ? "Join" : "Подключиться"}</button>
           </div>
         </div>`;
       })
@@ -1145,13 +1160,14 @@ async function refreshDetailServers() {
 
 async function refreshDetailPacks() {
   if (!state.detailInstanceId) return;
+  const en = _isEn();
   const box = document.getElementById("detail-packs-list");
-  box.innerHTML = `<div class="muted">Загрузка...</div>`;
+  box.innerHTML = `<div class="muted">${en ? "Loading..." : "Загрузка..."}</div>`;
   try {
     const items = await api().list_packs(state.detailInstanceId, state.packKind);
     if (!items.length) {
-      const label = state.packKind === "resourcepack" ? "ресурспаков" : "шейдеров";
-      box.innerHTML = `<div class="empty-state"><h3>Нет ${label}</h3><p>Нажмите «+ Скачать из каталога» или перетащите ZIP-файл в папку.</p></div>`;
+      const label = state.packKind === "resourcepack" ? (en ? "resource packs" : "ресурспаков") : (en ? "shaders" : "шейдеров");
+      box.innerHTML = `<div class="empty-state"><h3>${en ? `No ${label}` : `Нет ${label}`}</h3><p>${en ? "Click «+ Download from Browser» or drop a ZIP file into the folder." : "Нажмите «+ Скачать из каталога» или перетащите ZIP-файл в папку."}</p></div>`;
       return;
     }
     const enabledCount = items.filter((x) => x.enabled).length;
@@ -1160,9 +1176,9 @@ async function refreshDetailPacks() {
         const isRp = state.packKind === "resourcepack";
         const prioControls =
           isRp && p.enabled
-            ? `<span class="pack-prio-badge" title="Приоритет загрузки в options.txt">#${idx + 1}</span>
-               <button type="button" class="btn btn-glass btn-sm" onclick="window.movePackPriority('${escapeHtml(p.filename)}', -1)" ${idx === 0 ? "disabled" : ""} title="Повысить приоритет">↑</button>
-               <button type="button" class="btn btn-glass btn-sm" onclick="window.movePackPriority('${escapeHtml(p.filename)}', 1)" ${idx >= enabledCount - 1 ? "disabled" : ""} title="Понизить приоритет">↓</button>`
+            ? `<span class="pack-prio-badge" title="${en ? "Load priority in options.txt" : "Приоритет загрузки в options.txt"}">#${idx + 1}</span>
+               <button type="button" class="btn btn-glass btn-sm" onclick="window.movePackPriority('${escapeHtml(p.filename)}', -1)" ${idx === 0 ? "disabled" : ""} title="${en ? "Move up" : "Повысить приоритет"}">↑</button>
+               <button type="button" class="btn btn-glass btn-sm" onclick="window.movePackPriority('${escapeHtml(p.filename)}', 1)" ${idx >= enabledCount - 1 ? "disabled" : ""} title="${en ? "Move down" : "Понизить приоритет"}">↓</button>`
             : "";
         return `
       <div class="entity-row-card ${p.enabled ? "" : "disabled"}" style="opacity:${p.enabled ? 1 : 0.55}">
@@ -1170,13 +1186,13 @@ async function refreshDetailPacks() {
           ${p.icon_url ? `<img class="entity-thumb" src="${escapeHtml(p.icon_url)}" alt="" />` : `<div class="entity-thumb">${INSTANCE_ICONS.image || INSTANCE_ICONS.sparkles}</div>`}
           <div class="entity-meta">
             <div class="entity-title">${escapeHtml(p.name)}</div>
-            <div class="entity-sub">${p.is_dir ? "Папка" : formatBytes(p.size_bytes)}</div>
+            <div class="entity-sub">${p.is_dir ? (en ? "Folder" : "Папка") : formatBytes(p.size_bytes)}</div>
           </div>
         </div>
         <div class="header-actions" style="gap:8px">
           ${prioControls}
-          ${p.project_url ? `<button type="button" class="btn btn-glass btn-sm" onclick="window.openModWebsite('${escapeHtml(p.project_url)}')" title="Открыть страницу на сайте">↗ Сайт</button>` : ""}
-          <label class="switch" title="Вкл / Выкл">
+          ${p.project_url ? `<button type="button" class="btn btn-glass btn-sm" onclick="window.openModWebsite('${escapeHtml(p.project_url)}')" title="${en ? "Open project website" : "Открыть страницу на сайте"}">↗ ${en ? "Site" : "Сайт"}</button>` : ""}
+          <label class="switch" title="${en ? "Enable / Disable" : "Вкл / Выкл"}">
             <input type="checkbox" ${p.enabled ? "checked" : ""} onchange="window.toggleDetailPack('${escapeHtml(p.filename)}')" />
             <span class="slider"></span>
           </label>
@@ -1202,18 +1218,19 @@ window.toggleDetailPack = async (filename) => {
 
 window.deleteDetailPack = async (filename) => {
   await api().delete_pack(state.detailInstanceId, state.packKind, filename);
-  showToast("Удалено", "info");
+  showToast(_isEn() ? "Deleted" : "Удалено", "info");
   await refreshDetailPacks();
 };
 
 async function refreshDetailScreenshots() {
   if (!state.detailInstanceId) return;
   const grid = document.getElementById("detail-screenshots-grid");
+  const en = _isEn();
   try {
     const items = await api().list_screenshots(state.detailInstanceId);
     state._detailScreenshots = items;
     if (!items.length) {
-      grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><h3>Скриншотов пока нет</h3><p>Нажмите F2 в игре, чтобы сделать скриншот — он сразу появится здесь.</p></div>`;
+      grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><h3>${en ? "No screenshots yet" : "Скриншотов пока нет"}</h3><p>${en ? "Press F2 in game to capture a screenshot — it will show up here automatically." : "Нажмите F2 в игре, чтобы сделать скриншот — он сразу появится здесь."}</p></div>`;
       return;
     }
     grid.innerHTML = items
@@ -1274,10 +1291,11 @@ async function refreshDetailMods() {
 function renderDetailMods() {
   const filter = document.getElementById("detail-mod-filter").value.toLowerCase();
   const container = document.getElementById("detail-mods-list");
+  const en = _isEn();
   const updatesCount = state.detailMods.filter((m) => m.update_available).length;
   const applyBtn = document.getElementById("btn-apply-updates");
   applyBtn.classList.toggle("hidden", updatesCount === 0);
-  applyBtn.textContent = `Обновить все (${updatesCount})`;
+  applyBtn.textContent = en ? `Update All (${updatesCount})` : `Обновить все (${updatesCount})`;
 
   const rawItems = state.detailMods.filter(
     (m) => m.project_name.toLowerCase().includes(filter) || m.filename.toLowerCase().includes(filter)
@@ -1303,7 +1321,7 @@ function renderDetailMods() {
   }
 
   if (!items.length) {
-    container.innerHTML = `<div class="empty-state"><h3>Модов пока нет</h3><p>Нажмите «+ Скачать моды», чтобы установить с Modrinth или CurseForge.</p></div>`;
+    container.innerHTML = `<div class="empty-state"><h3>${en ? "No mods yet" : "Модов пока нет"}</h3><p>${en ? "Click «+ Browse Mods» to install mods from Modrinth or CurseForge." : "Нажмите «+ Скачать моды», чтобы установить с Modrinth или CurseForge."}</p></div>`;
     return;
   }
 
@@ -1320,20 +1338,20 @@ function renderDetailMods() {
           <div class="im-left">
             <img class="im-icon" src="${escapeHtml(m.icon_url || "assets/novaprism.svg")}" alt="" onerror="this.src='assets/novaprism.svg'"/>
             <div style="min-width:0">
-              <div class="im-name ${canOpenDetail ? "is-clickable" : ""}" ${canOpenDetail ? 'title="Открыть страницу мода в лаунчере"' : ""}>${escapeHtml(m.project_name)}</div>
+              <div class="im-name ${canOpenDetail ? "is-clickable" : ""}" ${canOpenDetail ? `title="${en ? "Open mod page in launcher" : "Открыть страницу мода в лаунчере"}"` : ""}>${escapeHtml(m.project_name)}</div>
               <div class="im-sub">
                 ${srcBadges}
                 <span>${escapeHtml(m.version_number || m.filename)}</span>
-                ${allFiles.length > 1 ? `<span class="update-badge">${allFiles.length} файла</span>` : ""}
+                ${allFiles.length > 1 ? `<span class="update-badge">${allFiles.length} ${en ? "files" : "файла"}</span>` : ""}
                 ${upd ? `<span class="update-badge">→ ${escapeHtml(upd.version_number)}</span>` : ""}
               </div>
             </div>
           </div>
           <div class="header-actions">
-            <button type="button" class="btn btn-glass btn-sm mod-cfg-btn" title="Настроить параметры мода">⚙ Настроить</button>
-            ${m.project_url ? `<button type="button" class="btn btn-glass btn-sm mod-site-btn" title="Открыть страницу мода на сайте">↗ Сайт</button>` : ""}
-            <button type="button" class="btn btn-glass btn-sm mod-ver-btn" title="Сменить версию мода">⇄ Версия</button>
-            <label class="switch" title="Вкл / Выкл мод">
+            <button type="button" class="btn btn-glass btn-sm mod-cfg-btn" title="${en ? "Configure mod settings" : "Настроить параметры мода"}">${en ? "⚙ Configure" : "⚙ Настроить"}</button>
+            ${m.project_url ? `<button type="button" class="btn btn-glass btn-sm mod-site-btn" title="${en ? "Open mod website" : "Открыть страницу мода на сайте"}">↗ ${en ? "Site" : "Сайт"}</button>` : ""}
+            <button type="button" class="btn btn-glass btn-sm mod-ver-btn" title="${en ? "Switch mod version" : "Сменить версию мода"}">${en ? "⇄ Version" : "⇄ Версия"}</button>
+            <label class="switch" title="${en ? "Enable / Disable mod" : "Вкл / Выкл мод"}">
               <input type="checkbox" class="mod-toggle-chk" ${grp.anyEnabled ? "checked" : ""} />
               <span class="slider"></span>
             </label>
@@ -1374,16 +1392,17 @@ function renderDetailMods() {
     if (delBtn) delBtn.onclick = () => window.deleteInstalledModGroup(allFiles);
     if (verBtn && drawer) {
       const loadVersions = async (includeAllMc = false) => {
+        const enV = _isEn();
         drawer.classList.remove("hidden");
         verBtn.classList.add("is-open");
-        drawer.innerHTML = `<span class="muted">Загрузка версий...</span>`;
+        drawer.innerHTML = `<span class="muted">${enV ? "Loading versions..." : "Загрузка версий..."}</span>`;
         try {
           const data = await api().get_installed_mod_versions(state.detailInstanceId, filename, includeAllMc);
           const vers = data.versions || [];
           if (!vers.length) {
             drawer.innerHTML = `
-              <span class="muted" style="flex:1">Нет версий для ${escapeHtml(data.mc_version)} (${escapeHtml(data.loader)})</span>
-              <label class="preset-subtoggle mod-ver-allmc"><input type="checkbox" ${includeAllMc ? "checked" : ""} /><span>Все MC</span></label>`;
+              <span class="muted" style="flex:1">${enV ? `No versions for ${escapeHtml(data.mc_version)} (${escapeHtml(data.loader)})` : `Нет версий для ${escapeHtml(data.mc_version)} (${escapeHtml(data.loader)})`}</span>
+              <label class="preset-subtoggle mod-ver-allmc"><input type="checkbox" ${includeAllMc ? "checked" : ""} /><span>${enV ? "All MC" : "Все MC"}</span></label>`;
             const allChk = drawer.querySelector(".mod-ver-allmc input");
             if (allChk) allChk.onchange = (ev) => loadVersions(ev.target.checked);
             return;
@@ -1393,14 +1412,14 @@ function renderDetailMods() {
             <select class="mod-ver-select">${vers
               .map((v) => {
                 const isCur = curId && String(v.id) === curId;
-                return `<option value="${escapeHtml(v.id)}" ${isCur ? "selected" : ""}>${escapeHtml(_formatModVersionLabel(v, isCur, _isEn()))}</option>`;
+                return `<option value="${escapeHtml(v.id)}" ${isCur ? "selected" : ""}>${escapeHtml(_formatModVersionLabel(v, isCur, enV))}</option>`;
               })
               .join("")}</select>
-            <label class="preset-subtoggle mod-ver-allmc" title="Показать версии для всех версий Minecraft">
+            <label class="preset-subtoggle mod-ver-allmc" title="${enV ? "Show versions for all Minecraft releases" : "Показать версии для всех версий Minecraft"}">
               <input type="checkbox" ${data.all_mc_fallback ? "checked" : ""} />
-              <span>Все MC</span>
+              <span>${enV ? "All MC" : "Все MC"}</span>
             </label>
-            <button type="button" class="btn btn-primary btn-sm mod-ver-apply">Установить</button>`;
+            <button type="button" class="btn btn-primary btn-sm mod-ver-apply">${enV ? "Install" : "Установить"}</button>`;
           const allChk = drawer.querySelector(".mod-ver-allmc input");
           if (allChk) allChk.onchange = (ev) => loadVersions(ev.target.checked);
           const applyBtn = drawer.querySelector(".mod-ver-apply");
@@ -1410,7 +1429,7 @@ function renderDetailMods() {
               const targetVerId = sel.value;
               if (!targetVerId) return;
               applyBtn.disabled = true;
-              applyBtn.textContent = "Установка...";
+              applyBtn.textContent = _isEn() ? "Installing..." : "Установка...";
               try {
                 const res = await api().switch_installed_mod_version(
                   state.detailInstanceId,
@@ -1420,20 +1439,25 @@ function renderDetailMods() {
                   targetVerId
                 );
                 if (res?.cancelled) {
-                  showToast("Смена версии прервана", "info");
+                  showToast(_isEn() ? "Version switch cancelled" : "Смена версии прервана", "info");
                   return;
                 }
                 state.detailMods = res.mods || (await api().list_installed_mods(state.detailInstanceId));
                 renderDetailMods();
                 state.instances = await api().list_instances();
                 renderInstances();
-                showToast(`Установлена новая версия ${res.installed || ""}`, "success");
+                showToast(
+                  _isEn()
+                    ? `Switched to version ${res.installed || ""}`
+                    : `Установлена новая версия ${res.installed || ""}`,
+                  "success"
+                );
               } catch (err) {
                 showToast(String(err), "error");
               } finally {
                 if (document.body.contains(applyBtn)) {
                   applyBtn.disabled = false;
-                  applyBtn.textContent = "Установить";
+                  applyBtn.textContent = _isEn() ? "Install" : "Установить";
                 }
               }
             };
@@ -1492,7 +1516,7 @@ window.deleteInstalledMod = async (filename) => {
   refreshTargetInstalledCatalog().then(() => {
     if (state.lastModItems.length) renderModResults(state.lastModItems);
   });
-  showToast("Мод удалён", "info");
+  showToast(_isEn() ? "Mod removed" : "Мод удалён", "info");
 };
 
 window.deleteInstalledModGroup = async (files) => {
@@ -1505,7 +1529,7 @@ window.deleteInstalledModGroup = async (files) => {
   refreshTargetInstalledCatalog().then(() => {
     if (state.lastModItems.length) renderModResults(state.lastModItems);
   });
-  showToast("Мод удалён", "info");
+  showToast(_isEn() ? "Mod removed" : "Мод удалён", "info");
 };
 
 // ---- Mods Browser (Modrinth + CurseForge) ----
@@ -1667,13 +1691,14 @@ async function searchMods(resetPage = true) {
   noticeEl.classList.add("hidden");
 
   if (state.filters.onlyPresetMods) {
+    const en = _isEn();
     const preset = getActiveTargetPreset();
     const q = document.getElementById("mod-search-input").value.trim().toLowerCase();
     await refreshTargetInstalledCatalog();
     if (!preset) {
       renderModResults([]);
-      grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><h3>Пресет не выбран</h3><p>Создайте или выберите пресет, чтобы посмотреть добавленные в него моды.</p></div>`;
-      document.getElementById("mods-page-label").textContent = `Пресет · 0`;
+      grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><h3>${en ? "No preset selected" : "Пресет не выбран"}</h3><p>${en ? "Create or choose a preset to view mods added to it." : "Создайте или выберите пресет, чтобы посмотреть добавленные в него моды."}</p></div>`;
+      document.getElementById("mods-page-label").textContent = `${en ? "Preset" : "Пресет"} · 0`;
       document.getElementById("btn-mods-prev").disabled = true;
       document.getElementById("btn-mods-next").disabled = true;
       return;
@@ -1714,7 +1739,7 @@ async function searchMods(resetPage = true) {
       });
     renderModResults(mapped);
     if (!mapped.length && !(preset.mods || []).length) {
-      grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><h3>В пресете «${escapeHtml(preset.name)}» пока нет модов</h3><p>Нажмите «+ Пресет» на карточке любого мода, чтобы добавить его сюда.</p></div>`;
+      grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><h3>${en ? `No mods in «${escapeHtml(preset.name)}» yet` : `В пресете «${escapeHtml(preset.name)}» пока нет модов`}</h3><p>${en ? "Click «+ Preset» on any mod card to add it here." : "Нажмите «+ Пресет» на карточке любого мода, чтобы добавить его сюда."}</p></div>`;
     }
     document.getElementById("mods-page-label").textContent = `${escapeHtml(preset.name)} · ${mapped.length}`;
     document.getElementById("btn-mods-prev").disabled = true;
@@ -1722,8 +1747,9 @@ async function searchMods(resetPage = true) {
     return;
   }
 
+  const en = _isEn();
   const srcLabel = state.filters.modSource === "curseforge" ? "CurseForge" : "Modrinth";
-  grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><h3>Поиск модов...</h3><p>Запрашиваем ${srcLabel}</p></div>`;
+  grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><h3>${en ? "Searching mods..." : "Поиск модов..."}</h3><p>${en ? `Querying ${srcLabel}` : `Запрашиваем ${srcLabel}`}</p></div>`;
 
   try {
     const [res] = await Promise.all([
@@ -1750,26 +1776,25 @@ async function searchMods(resetPage = true) {
       }
     }
     renderModResults(res.items || []);
-    document.getElementById("mods-page-label").textContent = `Страница ${state.filters.modPage + 1}`;
+    document.getElementById("mods-page-label").textContent = `${en ? "Page" : "Страница"} ${state.filters.modPage + 1}`;
     document.getElementById("btn-mods-prev").disabled = state.filters.modPage === 0;
     document.getElementById("btn-mods-next").disabled = !res.has_more;
     if (!resetPage) {
       document.querySelector(".main-content")?.scrollTo({ top: 0, behavior: "smooth" });
     }
   } catch (e) {
-    grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><h3>Ошибка поиска</h3><p>${escapeHtml(e)}</p></div>`;
+    grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><h3>${en ? "Search Error" : "Ошибка поиска"}</h3><p>${escapeHtml(e)}</p></div>`;
   }
 }
 
 function renderModResults(items) {
   state.lastModItems = items || [];
   const grid = document.getElementById("mods-results-grid");
+  const en = _isEn();
   if (!items.length) {
-    grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><h3>Ничего не найдено</h3><p>Попробуйте изменить запрос или ослабить фильтры версии/лоадера.</p></div>`;
+    grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><h3>${en ? "Nothing found" : "Ничего не найдено"}</h3><p>${en ? "Try changing your search query or loosening version/loader filters." : "Попробуйте изменить запрос или ослабить фильтры версии/лоадера."}</p></div>`;
     return;
   }
-
-  const en = _isEn();
   const activePreset = getActiveTargetPreset();
   grid.innerHTML = items
     .map((m, idx) => {
@@ -1899,8 +1924,9 @@ window.openModCard = (idx) => {
 window.toggleModInActivePreset = async (itemIdx) => {
   const m = state.lastModItems[itemIdx];
   const presetId = document.getElementById("mod-target-preset").value;
+  const en = _isEn();
   if (!presetId) {
-    showToast("Сначала создайте пресет во вкладке «Пресеты сборок»", "error");
+    showToast(en ? "Create a preset first in the «Mod Presets» tab" : "Сначала создайте пресет во вкладке «Пресеты сборок»", "error");
     return;
   }
   if (!m) return;
@@ -1910,7 +1936,7 @@ window.toggleModInActivePreset = async (itemIdx) => {
     let updated;
     if (existing) {
       updated = await api().remove_mod_from_preset(presetId, existing.source, existing.project_id);
-      showToast(`«${m.title}» убран из пресета «${updated.name}»`, "info");
+      showToast(en ? `Removed «${m.title}» from preset «${updated.name}»` : `«${m.title}» убран из пресета «${updated.name}»`, "info");
     } else {
       updated = await api().add_mod_to_preset(presetId, {
         source: m.source,
@@ -1921,7 +1947,7 @@ window.toggleModInActivePreset = async (itemIdx) => {
         author: m.author || "",
         icon_url: m.icon_url || "",
       });
-      showToast(`«${m.title}» добавлен в пресет «${updated.name}»`, "success");
+      showToast(en ? `Added «${m.title}» to preset «${updated.name}»` : `«${m.title}» добавлен в пресет «${updated.name}»`, "success");
     }
     state.presets = state.presets.map((p) => (p.id === updated.id ? updated : p));
     renderPresets();
@@ -1939,20 +1965,23 @@ window.toggleModInActivePreset = async (itemIdx) => {
 window.addModToActivePreset = window.toggleModInActivePreset;
 
 window.quickInstallMod = async (source, projectId, projectType) => {
+  const en = _isEn();
   const instId = document.getElementById("mod-target-instance").value;
   if (!instId && projectType !== "modpack") {
-    showToast("Сначала создайте сборку во вкладке «Сборки»", "error");
+    showToast(en ? "Create an instance first in the «Instances» tab" : "Сначала создайте сборку во вкладке «Сборки»", "error");
     return;
   }
   const targetId = instId || state.instances[0]?.id || "";
   try {
     const res = await api().install_mod(targetId, source, projectId, null, projectType);
     if (res?.cancelled) {
-      showToast(_isEn() ? "Installation cancelled" : "Установка прервана", "info");
+      showToast(en ? "Installation cancelled" : "Установка прервана", "info");
       return;
     }
-    const depsNote = res.dependencies?.length ? ` (+ зависимости: ${res.dependencies.join(", ")})` : "";
-    showToast(`Установлено: ${res.installed}${depsNote}`, "success");
+    const depsNote = res.dependencies?.length
+      ? (en ? ` (+ deps: ${res.dependencies.join(", ")})` : ` (+ зависимости: ${res.dependencies.join(", ")})`)
+      : "";
+    showToast(en ? `Installed: ${res.installed}${depsNote}` : `Установлено: ${res.installed}${depsNote}`, "success");
     state.instances = await api().list_instances();
     renderInstances();
     await refreshTargetInstalledCatalog();
@@ -1967,7 +1996,7 @@ window.openModDetail = async (source, projectId, projectType, allSources = null,
   const instId = instanceIdOverride || document.getElementById("mod-target-instance").value || state.instances[0]?.id || "";
   const inst = state.instances.find((i) => i.id === instId);
   try {
-    window.novaOnProgress("Загрузка описания...", 35, 100);
+    window.novaOnProgress(_isEn() ? "Loading details..." : "Загрузка описания...", 35, 100);
     const [details] = await Promise.all([
       api().get_mod_details(
         source,
@@ -2066,9 +2095,11 @@ window.openModDetail = async (source, projectId, projectType, allSources = null,
         .join("");
       if (selectedVerId) verSel.value = selectedVerId;
     } else {
-      verSel.innerHTML = `<option value="">Нет совместимых версий для выбранного MC/лоадера</option>`;
+      verSel.innerHTML = `<option value="">${en ? "No compatible versions for selected MC/loader" : "Нет совместимых версий для выбранного MC/лоадера"}</option>`;
     }
-    document.getElementById("md-meta-info").textContent = `Скачиваний: ${formatNum(details.downloads)} · Категории: ${(details.categories || []).join(", ")}`;
+    document.getElementById("md-meta-info").textContent = en
+      ? `Downloads: ${formatNum(details.downloads)} · Categories: ${(details.categories || []).join(", ")}`
+      : `Скачиваний: ${formatNum(details.downloads)} · Категории: ${(details.categories || []).join(", ")}`;
     openModal("modal-mod-detail");
   } catch (e) {
     showToast(String(e), "error");
@@ -2190,7 +2221,7 @@ function renderCrashReport(report) {
         </div>
         ${
           iss.search_mod
-            ? `<button type="button" class="btn btn-primary btn-sm" onclick="window.jumpToModSearch('${escapeHtml(iss.search_mod)}')">Найти «${escapeHtml(iss.search_mod)}»</button>`
+            ? `<button type="button" class="btn btn-primary btn-sm" onclick="window.jumpToModSearch('${escapeHtml(iss.search_mod)}')">${_isEn() ? `Search «${escapeHtml(iss.search_mod)}»` : `Найти «${escapeHtml(iss.search_mod)}»`}</button>`
             : ""
         }
       </div>`
@@ -2519,10 +2550,11 @@ function applySettingsToUI(s) {
 async function refreshInstalledJavas() {
   const box = document.getElementById("java-runtimes-list");
   if (!box || !api()) return;
+  const en = _isEn();
   try {
     const items = await api().list_installed_javas();
     if (!items.length) {
-      box.innerHTML = `<div class="muted" style="font-size:12px">Встроенные Java Runtime будут загружены автоматически при первом запуске сборки.</div>`;
+      box.innerHTML = `<div class="muted" style="font-size:12px">${en ? "Managed Java Runtimes will download automatically on first launch." : "Встроенные Java Runtime будут загружены автоматически при первом запуске сборки."}</div>`;
       return;
     }
     box.innerHTML = items
@@ -2531,9 +2563,9 @@ async function refreshInstalledJavas() {
       <div class="java-runtime-row">
         <div style="min-width:0">
           <strong>${escapeHtml(j.name)}</strong>
-          <div class="muted" style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${j.size_mb} MB · ${escapeHtml(j.exe || "Проверка...")}</div>
+          <div class="muted" style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${j.size_mb} MB · ${escapeHtml(j.exe || (en ? "Checking..." : "Проверка..."))}</div>
         </div>
-        <button type="button" class="btn btn-danger btn-sm" onclick="window.deleteJavaRuntime('${escapeHtml(j.name)}')">Удалить</button>
+        <button type="button" class="btn btn-danger btn-sm" onclick="window.deleteJavaRuntime('${escapeHtml(j.name)}')">${en ? "Delete" : "Удалить"}</button>
       </div>`
       )
       .join("");
@@ -2542,7 +2574,7 @@ async function refreshInstalledJavas() {
 
 window.deleteJavaRuntime = async (name) => {
   await api().delete_java_runtime(name);
-  showToast(`Java Runtime «${name}» удалена`, "info");
+  showToast(_isEn() ? `Java Runtime «${name}» deleted` : `Java Runtime «${name}» удалена`, "info");
   await refreshInstalledJavas();
 };
 
@@ -2679,8 +2711,8 @@ async function initApp() {
   // Populate MC version dropdowns
   const mcOpts = state.mcVersions.map((v) => `<option value="${escapeHtml(v.id)}">${escapeHtml(v.id)}</option>`).join("");
   document.getElementById("new-inst-mc").innerHTML = mcOpts;
-  document.getElementById("mod-mc-version").innerHTML = `<option value="">Любая</option>` + mcOpts;
-  document.getElementById("pe-pref-mc").innerHTML = `<option value="">Автоподбор</option>` + mcOpts;
+  document.getElementById("mod-mc-version").innerHTML = `<option value="">${_isEn() ? "Any" : "Любая"}</option>` + mcOpts;
+  document.getElementById("pe-pref-mc").innerHTML = `<option value="">${_isEn() ? "Auto-Resolve" : "Автоподбор"}</option>` + mcOpts;
 
   renderPresets();
   renderTargetPresetSelect();
@@ -2789,7 +2821,7 @@ async function initApp() {
       renderTargetInstanceSelect();
       closeModal("modal-create-instance");
       document.getElementById("new-inst-name").value = "";
-      showToast(`Сборка «${name}» создана`, "success");
+      showToast(_isEn() ? `Instance «${name}» created` : `Сборка «${name}» создана`, "success");
     } catch (e) {
       showToast(String(e), "error");
     }
@@ -2803,7 +2835,7 @@ async function initApp() {
         state.instances = await api().list_instances();
         renderInstances();
         renderTargetInstanceSelect();
-        showToast(`Модпак «${res.name}» импортирован`, "success");
+        showToast(_isEn() ? `Modpack «${res.name}» imported` : `Модпак «${res.name}» импортирован`, "success");
       }
     } catch (e) {
       showToast(String(e), "error");
@@ -2811,10 +2843,11 @@ async function initApp() {
   };
 
   document.getElementById("btn-import-prism").onclick = async () => {
+    const en = _isEn();
     const found = await api().detect_prism_instances();
     const listEl = document.getElementById("prism-import-list");
     if (!found.length) {
-      listEl.innerHTML = `<div class="empty-state"><h3>Сборки Prism Launcher не найдены</h3><p>Папка %APPDATA%\\PrismLauncher\\instances пуста или не существует.</p></div>`;
+      listEl.innerHTML = `<div class="empty-state"><h3>${en ? "No Prism Launcher instances found" : "Сборки Prism Launcher не найдены"}</h3><p>${en ? "Folder %APPDATA%\\PrismLauncher\\instances is empty or does not exist." : "Папка %APPDATA%\\PrismLauncher\\instances пуста или не существует."}</p></div>`;
     } else {
       listEl.innerHTML = found
         .map(
@@ -2822,9 +2855,9 @@ async function initApp() {
         <div class="prism-row">
           <div>
             <strong>${escapeHtml(p.name)}</strong>
-            <div class="muted">MC ${escapeHtml(p.mc_version)} · ${escapeHtml(p.loader)} · ${p.mods_count} модов</div>
+            <div class="muted">MC ${escapeHtml(p.mc_version)} · ${escapeHtml(p.loader)} · ${p.mods_count} ${en ? "mods" : "модов"}</div>
           </div>
-          <button class="btn btn-primary btn-sm" onclick="window.doPrismImport('${escapeHtml(p.prism_folder)}')">Импортировать</button>
+          <button class="btn btn-primary btn-sm" onclick="window.doPrismImport('${escapeHtml(p.prism_folder)}')">${en ? "Import" : "Импортировать"}</button>
         </div>`
         )
         .join("");
@@ -2848,7 +2881,7 @@ async function initApp() {
       window.novaOnAccountsUpdated(res);
       document.getElementById("offline-username-input").value = "";
       closeModal("modal-offline-account");
-      showToast(`Offline-аккаунт ${name} создан`, "success");
+      showToast(_isEn() ? `Offline account ${name} created` : `Offline-аккаунт ${name} создан`, "success");
     } catch (e) {
       showToast(String(e), "error");
     }
@@ -2924,9 +2957,10 @@ async function initApp() {
   // Mod detail install + preset buttons
   document.getElementById("btn-md-add-preset").onclick = async () => {
     if (!state.currentModDetail) return;
+    const en = _isEn();
     const presetId = document.getElementById("mod-target-preset").value;
     if (!presetId) {
-      showToast("Сначала создайте пресет во вкладке «Пресеты сборок»", "error");
+      showToast(en ? "Create a preset first in the «Mod Presets» tab" : "Сначала создайте пресет во вкладке «Пресеты сборок»", "error");
       return;
     }
     const updated = await api().add_mod_to_preset(presetId, {
@@ -2940,7 +2974,7 @@ async function initApp() {
     });
     state.presets = state.presets.map((p) => (p.id === updated.id ? updated : p));
     renderPresets();
-    showToast(`Добавлено в пресет «${updated.name}»`, "success");
+    showToast(en ? `Added to preset «${updated.name}»` : `Добавлено в пресет «${updated.name}»`, "success");
   };
   document.getElementById("btn-md-uninstall").onclick = async () => {
     const installed = state.currentModDetail?.installedItem;
@@ -2961,9 +2995,10 @@ async function initApp() {
   };
   document.getElementById("btn-md-install").onclick = async () => {
     if (!state.currentModDetail) return;
+    const en = _isEn();
     const verId = document.getElementById("md-version-select").value;
     if (!verId) {
-      showToast("Нет доступного файла для выбранной версии", "error");
+      showToast(en ? "No downloadable file available for selected version" : "Нет доступного файла для выбранной версии", "error");
       return;
     }
     const instId = state.currentModDetail?.targetInstanceId || document.getElementById("mod-target-instance").value || state.instances[0]?.id;
@@ -2971,11 +3006,13 @@ async function initApp() {
       const res = await api().install_mod(instId, state.currentModDetail.source, state.currentModDetail.id, verId, state.currentModDetail.project_type);
       closeModal("modal-mod-detail");
       if (res?.cancelled) {
-        showToast(_isEn() ? "Installation cancelled" : "Установка прервана", "info");
+        showToast(en ? "Installation cancelled" : "Установка прервана", "info");
         return;
       }
-      const depsNote = res.dependencies?.length ? ` (+ зависимости: ${res.dependencies.join(", ")})` : "";
-      showToast(`Установлено: ${res.installed}${depsNote}`, "success");
+      const depsNote = res.dependencies?.length
+        ? (en ? ` (+ deps: ${res.dependencies.join(", ")})` : ` (+ зависимости: ${res.dependencies.join(", ")})`)
+        : "";
+      showToast(en ? `Installed: ${res.installed}${depsNote}` : `Установлено: ${res.installed}${depsNote}`, "success");
       state.instances = await api().list_instances();
       renderInstances();
       await refreshTargetInstalledCatalog(instId);
@@ -3032,7 +3069,7 @@ async function initApp() {
     if (!state.activeScreenshot) return;
     try {
       await api().copy_image_to_clipboard(state.activeScreenshot.path);
-      showToast("Скриншот скопирован в буфер обмена", "success");
+      showToast(_isEn() ? "Screenshot copied to clipboard" : "Скриншот скопирован в буфер обмена", "success");
     } catch (e) {
       showToast(String(e), "error");
     }
@@ -3043,7 +3080,7 @@ async function initApp() {
       const updated = await api().set_screenshot_as_banner(state.detailInstanceId, state.activeScreenshot.path);
       renderDetailBannerPreview(updated);
       closeModal("modal-screenshot-view");
-      showToast("Скриншот установлен баннером сборки!", "success");
+      showToast(_isEn() ? "Screenshot set as instance banner!" : "Скриншот установлен баннером сборки!", "success");
     } catch (e) {
       showToast(String(e), "error");
     }
@@ -3061,12 +3098,18 @@ async function initApp() {
     searchMods(true);
   };
   document.getElementById("btn-check-updates").onclick = async () => {
+    const en = _isEn();
     try {
-      window.novaOnProgress("Проверка обновлений модов...", 40, 100);
+      window.novaOnProgress(en ? "Checking mod updates..." : "Проверка обновлений модов...", 40, 100);
       const res = await api().check_mod_updates(state.detailInstanceId);
       state.detailMods = res.mods || [];
       renderDetailMods();
-      showToast(res.updates_count ? `Найдено обновлений: ${res.updates_count}` : "Все моды актуальны!", "success");
+      showToast(
+        res.updates_count
+          ? (en ? `Updates found: ${res.updates_count}` : `Найдено обновлений: ${res.updates_count}`)
+          : (en ? "All mods are up to date!" : "Все моды актуальны!"),
+        "success"
+      );
     } catch (e) {
       showToast(String(e), "error");
     } finally {
@@ -3081,7 +3124,7 @@ async function initApp() {
       refreshTargetInstalledCatalog().then(() => {
         if (state.lastModItems.length) renderModResults(state.lastModItems);
       });
-      showToast(`Обновлено модов: ${res.updated_count}`, "success");
+      showToast(_isEn() ? `Mods updated: ${res.updated_count}` : `Обновлено модов: ${res.updated_count}`, "success");
     } catch (e) {
       showToast(String(e), "error");
     }
@@ -3098,7 +3141,7 @@ async function initApp() {
   document.getElementById("btn-export-mrpack").onclick = async () => {
     try {
       const dest = await api().pick_and_export_mrpack(state.detailInstanceId);
-      if (dest) showToast(`Модпак экспортирован: ${dest}`, "success");
+      if (dest) showToast(_isEn() ? `Modpack exported: ${dest}` : `Модпак экспортирован: ${dest}`, "success");
     } catch (e) {
       showToast(String(e), "error");
     }
@@ -3109,7 +3152,12 @@ async function initApp() {
       state.presets = await api().list_presets();
       renderPresets();
       renderTargetPresetSelect();
-      showToast(`Пресет «${preset.name}» сохранён (${preset.mods.length} модов)`, "success");
+      showToast(
+        _isEn()
+          ? `Preset «${preset.name}» saved (${preset.mods.length} mods)`
+          : `Пресет «${preset.name}» сохранён (${preset.mods.length} модов)`,
+        "success"
+      );
     } catch (e) {
       showToast(String(e), "error");
     }
@@ -3120,7 +3168,7 @@ async function initApp() {
     renderInstances();
     renderTargetInstanceSelect();
     closeModal("modal-instance-detail");
-    showToast("Сборка клонирована", "success");
+    showToast(_isEn() ? "Instance cloned" : "Сборка клонирована", "success");
   };
   document.getElementById("btn-delete-inst").onclick = async () => {
     await api().delete_instance(state.detailInstanceId);
@@ -3128,7 +3176,7 @@ async function initApp() {
     renderInstances();
     renderTargetInstanceSelect();
     closeModal("modal-instance-detail");
-    showToast("Сборка удалена", "info");
+    showToast(_isEn() ? "Instance deleted" : "Сборка удалена", "info");
   };
   document.getElementById("btn-upload-inst-banner").onclick = () => window.quickPickBanner(state.detailInstanceId);
   document.getElementById("btn-clear-inst-banner").onclick = async () => {
@@ -3136,7 +3184,7 @@ async function initApp() {
     renderDetailBannerPreview(updated);
     state.instances = await api().list_instances();
     renderInstances();
-    showToast("Баннер сброшен к цветному градиенту", "info");
+    showToast(_isEn() ? "Banner reset to gradient cover" : "Баннер сброшен к цветному градиенту", "info");
   };
   document.getElementById("btn-upload-inst-icon").onclick = async () => {
     try {
@@ -3153,7 +3201,7 @@ async function initApp() {
         state.instances = await api().list_instances();
         renderInstances();
         renderTargetInstanceSelect();
-        showToast("Своя иконка загружена", "success");
+        showToast(_isEn() ? "Custom icon uploaded" : "Своя иконка загружена", "success");
       }
     } catch (e) {
       showToast(String(e), "error");
@@ -3183,7 +3231,7 @@ async function initApp() {
     renderTargetInstanceSelect();
     const modsCount = prevInst?.mods_count || (state.detailMods || []).length;
     closeModal("modal-instance-detail");
-    showToast("Параметры сборки сохранены", "success");
+    showToast(_isEn() ? "Instance settings saved" : "Параметры сборки сохранены", "success");
 
     if (prevLoader !== nextLoader && nextLoader !== "vanilla" && modsCount > 0) {
       _openLoaderMigrationPrompt(state.detailInstanceId, prevLoader, nextLoader, nextMc || prevMc);
@@ -3196,7 +3244,7 @@ async function initApp() {
     const rep = await api().analyze_crash(state.lastLaunchInstanceId || state.detailInstanceId || "");
     renderCrashReport(rep);
     if (!rep.found && !(rep.issues || []).length) {
-      showToast(rep.summary || "Ошибок и крашей не обнаружено", "info");
+      showToast(rep.summary || (_isEn() ? "No errors or crashes detected" : "Ошибок и крашей не обнаружено"), "info");
     }
   };
   document.getElementById("btn-clear-logs").onclick = () => {
@@ -3205,7 +3253,7 @@ async function initApp() {
   };
   document.getElementById("btn-copy-logs").onclick = async () => {
     await navigator.clipboard.writeText(state.logs.join("\n"));
-    showToast("Логи скопированы в буфер обмена", "success");
+    showToast(_isEn() ? "Logs copied to clipboard" : "Логи скопированы в буфер обмена", "success");
   };
   document.getElementById("btn-stop-game").onclick = () => {
     if (state.runningInstances.length) window.stopGame(state.runningInstances[0]);
@@ -3299,6 +3347,14 @@ async function initApp() {
       if (!state.settings) state.settings = {};
       state.settings.language = val;
       window.applyI18n?.(eff);
+      renderInstances();
+      renderAccounts();
+      renderPresets();
+      renderTargetInstanceSelect();
+      renderTargetPresetSelect();
+      renderTopUpdateButton();
+      if (state.lastModItems?.length) renderModResults(state.lastModItems);
+      refreshInstalledJavas();
       requestAnimationFrame(() => _syncAllSegmentedSliders(true));
       try {
         const updated = await api().save_settings({ language: val });
@@ -3337,18 +3393,18 @@ async function initApp() {
     const updated = await api().pick_app_wallpaper();
     if (updated) {
       applySettingsToUI(updated);
-      showToast("Обои интерфейса обновлены!", "success");
+      showToast(_isEn() ? "Wallpaper updated!" : "Обои интерфейса обновлены!", "success");
     }
   };
   document.getElementById("btn-clear-wallpaper").onclick = async () => {
     const updated = await api().clear_app_wallpaper();
     applySettingsToUI(updated);
-    showToast("Обои убраны", "info");
+    showToast(_isEn() ? "Wallpaper cleared" : "Обои убраны", "info");
   };
   document.getElementById("btn-reset-ui-theme").onclick = async () => {
     const updated = await api().reset_ui_settings();
     applySettingsToUI(updated);
-    showToast("Тема сброшена к стандартной", "info");
+    showToast(_isEn() ? "Theme reset to defaults" : "Тема сброшена к стандартной", "info");
   };
 
   const ramMbInp = document.getElementById("set-ram-mb");
@@ -3379,7 +3435,7 @@ async function initApp() {
       if (inp) inp.value = val;
       document.querySelectorAll("#jvm-preset-chips .chip-btn").forEach((x) => x.classList.remove("active"));
       ch.classList.add("active");
-      showToast("Пресет JVM подставлен — нажмите «Сохранить» внизу настроек", "info");
+      showToast(_isEn() ? "JVM preset applied — click «Save» at bottom" : "Пресет JVM подставлен — нажмите «Сохранить» внизу настроек", "info");
     };
   });
   const refJavaBtn = document.getElementById("btn-refresh-javas");
@@ -3387,39 +3443,41 @@ async function initApp() {
   document.getElementById("btn-save-settings").onclick = async () => {
     const updated = await api().save_settings(collectSettingsPayload());
     applySettingsToUI(updated);
-    showToast("Настройки сохранены", "success");
+    showToast(_isEn() ? "Settings saved" : "Настройки сохранены", "success");
   };
 }
 
 async function refreshNewLoaderVersions() {
+  const en = _isEn();
   const loader = document.getElementById("new-inst-loader").value;
   const mc = document.getElementById("new-inst-mc").value;
   const field = document.getElementById("new-inst-loader-ver-field");
   const sel = document.getElementById("new-inst-loader-ver");
   if (loader === "vanilla") {
     field.classList.add("hidden");
-    sel.innerHTML = `<option value="">Нет</option>`;
+    sel.innerHTML = `<option value="">${en ? "None" : "Нет"}</option>`;
     return;
   }
   field.classList.remove("hidden");
-  sel.innerHTML = `<option value="">Загрузка версий...</option>`;
+  sel.innerHTML = `<option value="">${en ? "Loading versions..." : "Загрузка версий..."}</option>`;
   const vers = await api().get_loader_versions(loader, mc);
   if (!vers.length) {
-    sel.innerHTML = `<option value="">Нет доступных версий для ${escapeHtml(mc)}</option>`;
+    sel.innerHTML = `<option value="">${en ? `No versions available for ${escapeHtml(mc)}` : `Нет доступных версий для ${escapeHtml(mc)}`}</option>`;
   } else {
-    sel.innerHTML = vers.map((v, i) => `<option value="${escapeHtml(v)}">${escapeHtml(v)}${i === 0 ? " (Рекомендуемая)" : ""}</option>`).join("");
+    sel.innerHTML = vers.map((v, i) => `<option value="${escapeHtml(v)}">${escapeHtml(v)}${i === 0 ? (en ? " (Recommended)" : " (Рекомендуемая)") : ""}</option>`).join("");
   }
 }
 
 window.doPrismImport = async (folder) => {
+  const en = _isEn();
   try {
     closeModal("modal-prism-import");
-    window.novaOnProgress(`Импорт ${folder} из Prism Launcher...`, 40, 100);
+    window.novaOnProgress(en ? `Importing ${folder} from Prism Launcher...` : `Импорт ${folder} из Prism Launcher...`, 40, 100);
     const inst = await api().import_prism_instance(folder);
     state.instances = await api().list_instances();
     renderInstances();
     renderTargetInstanceSelect();
-    showToast(`Сборка «${inst.name}» импортирована`, "success");
+    showToast(en ? `Instance «${inst.name}» imported` : `Сборка «${inst.name}» импортирована`, "success");
   } catch (e) {
     showToast(String(e), "error");
   } finally {
@@ -3430,7 +3488,7 @@ window.doPrismImport = async (folder) => {
 function bootController() {
   initApp()
     .then(initPresetBindings)
-    .catch((e) => showToast(`Ошибка запуска UI: ${e}`, "error"));
+    .catch((e) => showToast(_isEn() ? `UI startup error: ${e}` : `Ошибка запуска UI: ${e}`, "error"));
 }
 if (window.pywebview?.api) {
   bootController();
@@ -3443,12 +3501,13 @@ if (window.pywebview?.api) {
 function renderPresets() {
   const grid = document.getElementById("presets-grid");
   if (!grid) return;
+  const en = _isEn();
   if (!state.presets.length) {
     grid.innerHTML = `
       <div class="empty-state" style="grid-column: 1/-1">
         <img src="assets/novaprism.svg" alt="" style="width:48px;height:48px;margin-bottom:10px;" />
-        <h3>Нет пресетов</h3>
-        <p>Создайте пресет и добавьте любимые моды — лаунчер сам подберёт версию игры и модлоадер.</p>
+        <h3>${en ? "No Presets" : "Нет пресетов"}</h3>
+        <p>${en ? "Create a preset and add favorite mods — the launcher will resolve MC version & loader." : "Создайте пресет и добавьте любимые моды — лаунчер сам подберёт версию игры и модлоадер."}</p>
       </div>`;
     return;
   }
@@ -3463,15 +3522,15 @@ function renderPresets() {
       <div class="instance-card" style="--i:${Math.min(idx, 12)}">
         <div class="inst-banner cover-${escapeHtml(p.cover || "violet")}">
           <div class="inst-cube ${instIconClass(p)}">${instIconHtml(p)}</div>
-          <span class="loader-badge">${(p.mods || []).length} модов</span>
+          <span class="loader-badge">${(p.mods || []).length} ${en ? "mods" : "модов"}</span>
         </div>
         <div class="inst-body">
           <div class="inst-title">${escapeHtml(p.name)}</div>
-          <div class="inst-sub">${escapeHtml(p.description || "Автоподбор версии и модлоадера")}</div>
+          <div class="inst-sub">${escapeHtml(p.description || (en ? "Auto-resolve MC version & loader" : "Автоподбор версии и модлоадера"))}</div>
           <div class="preset-mods-avatars">${icons}</div>
           <div class="inst-actions">
-            <button class="btn btn-primary btn-sm btn-play" onclick="window.openPresetEditor('${escapeHtml(p.id)}', true)">${UI_ICONS.sparkles} Подобрать и собрать</button>
-            <button class="btn btn-glass btn-sm" onclick="window.openPresetEditor('${escapeHtml(p.id)}', false)">Моды</button>
+            <button class="btn btn-primary btn-sm btn-play" onclick="window.openPresetEditor('${escapeHtml(p.id)}', true)">${UI_ICONS.sparkles} ${en ? "Resolve & Build" : "Подобрать и собрать"}</button>
+            <button class="btn btn-glass btn-sm" onclick="window.openPresetEditor('${escapeHtml(p.id)}', false)">${en ? "Mods" : "Моды"}</button>
           </div>
         </div>
       </div>`;
@@ -3482,10 +3541,12 @@ function renderPresets() {
 function renderTargetPresetSelect() {
   const sel = document.getElementById("mod-target-preset");
   if (!sel) return;
+  const en = _isEn();
   const prev = sel.value;
+  const emptyPresetLbl = en ? "No presets" : "Нет пресетов";
   if (!state.presets.length) {
-    sel.innerHTML = `<option value="">Нет пресетов</option>`;
-    _renderRichSelect(sel, "btn-target-preset", "menu-target-preset", [], () => "", () => "", "Нет пресетов");
+    sel.innerHTML = `<option value="">${emptyPresetLbl}</option>`;
+    _renderRichSelect(sel, "btn-target-preset", "menu-target-preset", [], () => "", () => "", emptyPresetLbl);
     return;
   }
   sel.innerHTML = state.presets.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} (${(p.mods || []).length})</option>`).join("");
@@ -3496,8 +3557,8 @@ function renderTargetPresetSelect() {
     "menu-target-preset",
     state.presets,
     (p) => `${p.name} (${(p.mods || []).length})`,
-    (p) => `${(p.mods || []).length} модов в пресете`,
-    "Нет пресетов"
+    (p) => en ? `${(p.mods || []).length} mods in preset` : `${(p.mods || []).length} модов в пресете`,
+    emptyPresetLbl
   );
 }
 
@@ -3507,16 +3568,17 @@ window.openPresetEditor = async (presetId, autoResolve = false) => {
   state.presetChosenCombo = null;
   const preset = state.presets.find((p) => p.id === presetId);
   if (!preset) return;
+  const en = _isEn();
 
   document.getElementById("pe-title").textContent = preset.name;
-  document.getElementById("pe-desc").textContent = preset.description || "Добавьте моды и запустите автоподбор";
+  document.getElementById("pe-desc").textContent = preset.description || (en ? "Add mods and run auto-resolve" : "Добавьте моды и запустите автоподбор");
   document.getElementById("pe-new-inst-name").value = preset.name;
   document.getElementById("pe-quick-results").classList.add("hidden");
   document.getElementById("pe-resolve-result").classList.add("hidden");
 
   const targetSel = document.getElementById("pe-deploy-target");
-  targetSel.innerHTML = `<option value="">+ Создать новую сборку</option>` +
-    state.instances.map((i) => `<option value="${escapeHtml(i.id)}">Установить в: ${escapeHtml(i.name)} (${escapeHtml(i.mc_version)} · ${escapeHtml(i.loader)})</option>`).join("");
+  targetSel.innerHTML = `<option value="">${en ? "+ Create New Instance" : "+ Создать новую сборку"}</option>` +
+    state.instances.map((i) => `<option value="${escapeHtml(i.id)}">${en ? "Install into:" : "Установить в:"} ${escapeHtml(i.name)} (${escapeHtml(i.mc_version)} · ${escapeHtml(i.loader)})</option>`).join("");
   document.getElementById("pe-new-inst-name-wrap").classList.remove("hidden");
 
   renderPresetModsList();
@@ -3530,11 +3592,12 @@ function renderPresetModsList() {
   const preset = state.presets.find((p) => p.id === state.activePresetId);
   const listEl = document.getElementById("pe-mods-list");
   if (!preset) return;
+  const en = _isEn();
   const mods = preset.mods || [];
   document.getElementById("pe-mods-count").textContent = String(mods.length);
 
   if (!mods.length) {
-    listEl.innerHTML = `<div class="empty-state"><h3>В пресете нет модов</h3><p>Воспользуйтесь поиском выше или кнопкой «+ Пресет» в каталоге модов.</p></div>`;
+    listEl.innerHTML = `<div class="empty-state"><h3>${en ? "No mods in preset" : "В пресете нет модов"}</h3><p>${en ? "Use the search bar above or click «+ Preset» in the Mods browser." : "Воспользуйтесь поиском выше или кнопкой «+ Пресет» в каталоге модов."}</p></div>`;
     return;
   }
 
@@ -3556,7 +3619,7 @@ function renderPresetModsList() {
         </div>
       </div>
       <div class="header-actions" style="gap:6px">
-        ${url ? `<button type="button" class="btn btn-glass btn-sm" onclick="window.openModWebsite('${escapeHtml(url)}')" title="Открыть страницу на сайте">↗ Сайт</button>` : ""}
+        ${url ? `<button type="button" class="btn btn-glass btn-sm" onclick="window.openModWebsite('${escapeHtml(url)}')" title="${en ? "Open project website" : "Открыть страницу на сайте"}">↗ ${en ? "Site" : "Сайт"}</button>` : ""}
         <button class="btn btn-danger btn-sm" onclick="window.removePresetMod('${escapeHtml(m.source)}', '${escapeHtml(m.project_id)}')">✕</button>
       </div>
     </div>`;
@@ -3575,8 +3638,9 @@ window.removePresetMod = async (source, projectId) => {
 async function runPresetResolve() {
   const presetId = state.activePresetId;
   if (!presetId) return;
+  const en = _isEn();
   try {
-    window.novaOnProgress("Анализ совместимости модов и подбор лоадера...", 45, 100);
+    window.novaOnProgress(en ? "Analyzing mod compatibility & resolving loader..." : "Анализ совместимости модов и подбор лоадера...", 45, 100);
     const prefMc = document.getElementById("pe-pref-mc").value;
     const prefLoader = document.getElementById("pe-pref-loader").value;
     const res = await api().resolve_preset(presetId, prefMc, prefLoader);
@@ -3591,10 +3655,11 @@ async function runPresetResolve() {
 }
 
 function renderResolvedCombo(combo, allCombos) {
+  const en = _isEn();
   state.presetChosenCombo = combo;
   document.getElementById("pe-best-summary").textContent =
     `Minecraft ${combo.mc_version} · ${combo.loader.toUpperCase()} ${combo.loader_version ? `(${combo.loader_version})` : ""}`;
-  document.getElementById("pe-best-ratio").textContent = `${combo.matched_count} / ${combo.total_count} модов`;
+  document.getElementById("pe-best-ratio").textContent = `${combo.matched_count} / ${combo.total_count} ${en ? "mods" : "модов"}`;
 
   const chipsEl = document.getElementById("pe-alt-chips");
   chipsEl.innerHTML = allCombos
@@ -3657,20 +3722,21 @@ function initPresetBindings() {
     renderPresets();
     renderTargetPresetSelect();
     closeModal("modal-preset-editor");
-    showToast("Пресет удалён", "info");
+    showToast(_isEn() ? "Preset deleted" : "Пресет удалён", "info");
   };
 
   const runQuickSearch = async () => {
+    const en = _isEn();
     const q = document.getElementById("pe-quick-search").value.trim();
     if (!q) return;
     const src = document.getElementById("pe-quick-source").value;
     const box = document.getElementById("pe-quick-results");
     box.classList.remove("hidden");
-    box.innerHTML = `<div class="muted">Поиск «${escapeHtml(q)}»...</div>`;
+    box.innerHTML = `<div class="muted">${en ? `Searching «${escapeHtml(q)}»...` : `Поиск «${escapeHtml(q)}»...`}</div>`;
     const res = await api().search_mods(q, src, "mod", "", "", "", "downloads", 0, 8);
     const items = res.items || [];
     if (!items.length) {
-      box.innerHTML = `<div class="muted">Ничего не найдено</div>`;
+      box.innerHTML = `<div class="muted">${en ? "Nothing found" : "Ничего не найдено"}</div>`;
       return;
     }
     box.innerHTML = items
@@ -3684,7 +3750,7 @@ function initPresetBindings() {
             <div class="im-sub"><span class="source-pill ${escapeHtml(m.source)}">${escapeHtml(m.source)}</span><span>${escapeHtml(m.author || "")}</span></div>
           </div>
         </div>
-        <button class="btn btn-primary btn-sm" data-qidx="${idx}">+ Добавить</button>
+        <button class="btn btn-primary btn-sm" data-qidx="${idx}">${en ? "+ Add" : "+ Добавить"}</button>
       </div>`
       )
       .join("");
@@ -3702,7 +3768,7 @@ function initPresetBindings() {
         renderPresetModsList();
         renderPresets();
         renderTargetPresetSelect();
-        showToast(`«${m.title}» добавлен в пресет`, "success");
+        showToast(_isEn() ? `«${m.title}» added to preset` : `«${m.title}» добавлен в пресет`, "success");
       };
     });
   };
@@ -5316,7 +5382,8 @@ async function _loadModConfigFile(relPath) {
     _updateModConfigStatus();
     return;
   }
-  if (wrap) wrap.innerHTML = `<div class="empty-state"><h3>Загрузка настроек...</h3></div>`;
+  const en = _isEn();
+  if (wrap) wrap.innerHTML = `<div class="empty-state"><h3>${en ? "Loading settings..." : "Загрузка настроек..."}</h3></div>`;
   try {
     const parsed = await api().read_mod_config(state.modConfig.instanceId, relPath);
     state.modConfig.parsed = parsed;
@@ -5324,7 +5391,7 @@ async function _loadModConfigFile(relPath) {
     _renderModConfigVisual();
     _updateModConfigStatus();
   } catch (e) {
-    if (wrap) wrap.innerHTML = `<div class="empty-state"><h3>Ошибка чтения</h3><p>${escapeHtml(e)}</p></div>`;
+    if (wrap) wrap.innerHTML = `<div class="empty-state"><h3>${en ? "Read Error" : "Ошибка чтения"}</h3><p>${escapeHtml(e)}</p></div>`;
   }
 }
 
@@ -5333,6 +5400,7 @@ function _renderModConfigFileMenu(matched, others, activePath, modIconFallback) 
   const menu = document.getElementById("menu-mc-cfg-file");
   const sel = document.getElementById("mc-cfg-file-select");
   if (!btn || !menu || !sel) return;
+  const en = _isEn();
 
   const chevron = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="width:13px;height:13px;opacity:0.7;flex-shrink:0"><polyline points="6 9 12 15 18 9"/></svg>`;
   const allEntries = [...matched, ...others];
@@ -5340,7 +5408,7 @@ function _renderModConfigFileMenu(matched, others, activePath, modIconFallback) 
   const fallbackIcon = modIconFallback || "assets/novaprism.svg";
 
   if (!cur) {
-    btn.innerHTML = `<span class="mc-cfg-rich-btn-left"><img class="mc-cfg-opt-icon" style="width:22px;height:22px;border-radius:6px" src="${escapeHtml(fallbackIcon)}" onerror="this.src='assets/novaprism.svg'" /><span>Файлы мода не найдены</span></span>${chevron}`;
+    btn.innerHTML = `<span class="mc-cfg-rich-btn-left"><img class="mc-cfg-opt-icon" style="width:22px;height:22px;border-radius:6px" src="${escapeHtml(fallbackIcon)}" onerror="this.src='assets/novaprism.svg'" /><span>${en ? "No config files found" : "Файлы мода не найдены"}</span></span>${chevron}`;
   } else {
     const icon = cur.icon_url || fallbackIcon;
     btn.innerHTML = `<span class="mc-cfg-rich-btn-left"><img class="mc-cfg-opt-icon" style="width:22px;height:22px;border-radius:6px" src="${escapeHtml(icon)}" onerror="this.src='assets/novaprism.svg'" /><span>${escapeHtml(cur.pretty_title || cur.display_name)}</span></span>${chevron}`;
@@ -5369,13 +5437,13 @@ function _renderModConfigFileMenu(matched, others, activePath, modIconFallback) 
         </button>`;
     };
     if (mFiltered.length) {
-      html += `<div class="mc-cfg-menu-group">Файлы этого мода (${mFiltered.length})</div>${mFiltered.map(optHtml).join("")}`;
+      html += `<div class="mc-cfg-menu-group">${en ? `This mod's files (${mFiltered.length})` : `Файлы этого мода (${mFiltered.length})`}</div>${mFiltered.map(optHtml).join("")}`;
     }
     if (oFiltered.length) {
-      html += `<div class="mc-cfg-menu-group">Другие моды сборки (${oFiltered.length})</div>${oFiltered.map(optHtml).join("")}`;
+      html += `<div class="mc-cfg-menu-group">${en ? `Other instance mods (${oFiltered.length})` : `Другие моды сборки (${oFiltered.length})`}</div>${oFiltered.map(optHtml).join("")}`;
     }
     if (!html) {
-      html = `<div class="muted" style="padding:10px;text-align:center">Ничего не найдено</div>`;
+      html = `<div class="muted" style="padding:10px;text-align:center">${en ? "Nothing found" : "Ничего не найдено"}</div>`;
     }
     return html;
   };
@@ -5383,7 +5451,7 @@ function _renderModConfigFileMenu(matched, others, activePath, modIconFallback) 
   const totalCount = matched.length + others.length;
   menu.innerHTML =
     (totalCount > 8
-      ? `<div class="mc-cfg-menu-search"><input type="text" id="mc-cfg-file-filter" placeholder="Поиск файла..." /></div>`
+      ? `<div class="mc-cfg-menu-search"><input type="text" id="mc-cfg-file-filter" placeholder="${en ? "Filter files..." : "Поиск файла..."}" /></div>`
       : "") + `<div id="mc-cfg-file-opts">${renderOpts("")}</div>`;
 
   const bindOptClicks = () => {
@@ -5469,7 +5537,7 @@ window.openModConfigEditor = async (modObj) => {
     _renderModConfigFileMenu(matched, others, initialPath, modObj.icon_url || "");
     await _loadModConfigFile(initialPath);
   } catch (e) {
-    document.getElementById("mc-cfg-visual-wrap").innerHTML = `<div class="empty-state"><h3>Ошибка поиска конфигов</h3><p>${escapeHtml(e)}</p></div>`;
+    document.getElementById("mc-cfg-visual-wrap").innerHTML = `<div class="empty-state"><h3>${_isEn() ? "Config Scan Error" : "Ошибка поиска конфигов"}</h3><p>${escapeHtml(e)}</p></div>`;
   }
 };
 
@@ -5626,6 +5694,7 @@ function _renderMigrationPlan(plan) {
 async function _runLoaderMigrationScan() {
   const st = state.loaderMigration;
   if (!st || !st.instanceId) return;
+  const en = _isEn();
   const tLoader = document.getElementById("mig-target-loader").value;
   const tMc = document.getElementById("mig-target-mc").value;
   const scanBtn = document.getElementById("btn-mig-scan");
@@ -5634,13 +5703,13 @@ async function _runLoaderMigrationScan() {
   document.getElementById("mig-summary-strip").classList.add("hidden");
   applyBtn.disabled = true;
   scanBtn.disabled = true;
-  listEl.innerHTML = `<div class="empty-state"><h3>Поиск версий под ${escapeHtml(tLoader.toUpperCase())}...</h3><p>Проверяем Modrinth и CurseForge для всех установленных модов</p></div>`;
+  listEl.innerHTML = `<div class="empty-state"><h3>${en ? `Searching versions for ${escapeHtml(tLoader.toUpperCase())}...` : `Поиск версий под ${escapeHtml(tLoader.toUpperCase())}...`}</h3><p>${en ? "Checking Modrinth & CurseForge for all installed mods" : "Проверяем Modrinth и CurseForge для всех установленных модов"}</p></div>`;
   try {
     const plan = await api().plan_loader_migration(st.instanceId, tLoader, tMc);
     st.plan = plan;
     _renderMigrationPlan(plan);
   } catch (e) {
-    listEl.innerHTML = `<div class="empty-state"><h3>Ошибка поиска</h3><p>${escapeHtml(e)}</p></div>`;
+    listEl.innerHTML = `<div class="empty-state"><h3>${en ? "Search Error" : "Ошибка поиска"}</h3><p>${escapeHtml(e)}</p></div>`;
   } finally {
     scanBtn.disabled = false;
   }
@@ -5650,6 +5719,7 @@ window.openLoaderMigrationModal = async (preferredLoader = "", preferredMc = "",
   const instId = instIdOverride || state.detailInstanceId;
   const inst = state.instances.find((i) => i.id === instId);
   if (!inst) return;
+  const en = _isEn();
 
   const curLoader = (inst.loader || "vanilla").toLowerCase();
   const defaultTarget =
@@ -5667,9 +5737,11 @@ window.openLoaderMigrationModal = async (preferredLoader = "", preferredMc = "",
     mcSel.value = preferredMc || inst.mc_version || "";
   }
 
-  document.getElementById("mig-sub").textContent = `${inst.name} · сейчас ${curLoader.toUpperCase()} (${inst.mc_version})`;
+  document.getElementById("mig-sub").textContent = en
+    ? `${inst.name} · currently ${curLoader.toUpperCase()} (${inst.mc_version})`
+    : `${inst.name} · сейчас ${curLoader.toUpperCase()} (${inst.mc_version})`;
   document.getElementById("mig-summary-strip").classList.add("hidden");
-  document.getElementById("mig-items-list").innerHTML = `<div class="empty-state"><h3>Выберите новый загрузчик и нажмите «Найти моды»</h3><p>Лаунчер проверит каждый мод из папки mods/ и предложит совместимые версии</p></div>`;
+  document.getElementById("mig-items-list").innerHTML = `<div class="empty-state"><h3>${en ? "Choose target loader and click «Find Mods»" : "Выберите новый загрузчик и нажмите «Найти моды»"}</h3><p>${en ? "The launcher will scan mods/ and find compatible versions" : "Лаунчер проверит каждый мод из папки mods/ и предложит совместимые версии"}</p></div>`;
   document.getElementById("mig-foot-status").textContent = "";
   document.getElementById("btn-mig-apply").disabled = true;
 
@@ -5736,9 +5808,10 @@ function bindLoaderMigrationUI() {
           renderDetailMods();
         }
         closeModal("modal-migrate-loader");
-        const disNote = res.disabled_count ? `, отключено несовместимых: ${res.disabled_count}` : "";
-        const depNote = res.deps_installed?.length ? `, +зависимости: ${res.deps_installed.length}` : "";
-        showToast(`Перенесено модов: ${res.migrated_count}${disNote}${depNote}`, "success");
+        const en = _isEn();
+        const disNote = res.disabled_count ? (en ? `, disabled incompatible: ${res.disabled_count}` : `, отключено несовместимых: ${res.disabled_count}`) : "";
+        const depNote = res.deps_installed?.length ? (en ? `, +deps: ${res.deps_installed.length}` : `, +зависимости: ${res.deps_installed.length}`) : "";
+        showToast(en ? `Mods migrated: ${res.migrated_count}${disNote}${depNote}` : `Перенесено модов: ${res.migrated_count}${disNote}${depNote}`, "success");
       } catch (e) {
         showToast(String(e), "error");
       } finally {
@@ -5772,6 +5845,7 @@ function bindLoaderMigrationUI() {
 function renderDetailRamHint(ramMb, modsCount) {
   const el = document.getElementById("detail-ram-hint");
   if (!el) return;
+  const en = _isEn();
   const sysRam = state.systemRamMb || 16384;
   const mods = Number(modsCount) || 0;
   let msg = "";
@@ -5779,13 +5853,13 @@ function renderDetailRamHint(ramMb, modsCount) {
 
   if (mods >= 75 && ramMb < 4096) {
     recRam = Math.min(6144, Math.max(4096, Math.floor((sysRam * 0.5) / 512) * 512));
-    msg = `Для сборки из ${mods} модов желательно от 4–6 GB RAM`;
+    msg = en ? `For ${mods} mods, 4–6 GB RAM is recommended` : `Для сборки из ${mods} модов желательно от 4–6 GB RAM`;
   } else if (mods >= 160 && ramMb < 6144 && sysRam >= 12288) {
     recRam = 6144;
-    msg = `Крупная сборка (${mods} модов): рекомендуется ~6144 MB RAM`;
+    msg = en ? `Large modpack (${mods} mods): ~6144 MB RAM recommended` : `Крупная сборка (${mods} модов): рекомендуется ~6144 MB RAM`;
   } else if (sysRam > 0 && ramMb > sysRam * 0.65) {
     recRam = Math.max(2048, Math.floor((sysRam * 0.5) / 512) * 512);
-    msg = `Выделено >65% всей ОЗУ ПК (${sysRam} MB) — возможны фризы`;
+    msg = en ? `>65% of system RAM allocated (${sysRam} MB) — stutters possible` : `Выделено >65% всей ОЗУ ПК (${sysRam} MB) — возможны фризы`;
   }
 
   if (!msg) {
@@ -5794,7 +5868,7 @@ function renderDetailRamHint(ramMb, modsCount) {
     return;
   }
   el.classList.remove("hidden");
-  el.innerHTML = `<span>${escapeHtml(msg)}</span><button type="button" class="btn btn-glass btn-sm" id="btn-ram-apply-rec">Поставить ${recRam} MB</button>`;
+  el.innerHTML = `<span>${escapeHtml(msg)}</span><button type="button" class="btn btn-glass btn-sm" id="btn-ram-apply-rec">${en ? `Set ${recRam} MB` : `Поставить ${recRam} MB`}</button>`;
   const applyRecBtn = document.getElementById("btn-ram-apply-rec");
   if (applyRecBtn) {
     applyRecBtn.onclick = (ev) => {
@@ -5814,11 +5888,12 @@ async function _refreshSnapshotsModalList() {
   const instId = state.detailInstanceId;
   const box = document.getElementById("snap-list");
   if (!instId || !box) return;
-  box.innerHTML = `<div class="muted">Загрузка...</div>`;
+  const en = _isEn();
+  box.innerHTML = `<div class="muted">${en ? "Loading..." : "Загрузка..."}</div>`;
   try {
     const items = await api().list_instance_snapshots(instId);
     if (!items.length) {
-      box.innerHTML = `<div class="empty-state"><h3>Снапшотов пока нет</h3><p>Создайте снимок перед установкой новых модов или сменой загрузчика.</p></div>`;
+      box.innerHTML = `<div class="empty-state"><h3>${en ? "No snapshots yet" : "Снапшотов пока нет"}</h3><p>${en ? "Create a snapshot before installing new mods or changing loaders." : "Создайте снимок перед установкой новых модов или сменой загрузчика."}</p></div>`;
       return;
     }
     box.innerHTML = items
@@ -5828,11 +5903,11 @@ async function _refreshSnapshotsModalList() {
         <div class="mig-left">
           <div class="mig-meta">
             <div class="mig-name">${escapeHtml(s.label)}</div>
-            <div class="mig-sub">${escapeHtml((s.loader || "").toUpperCase())} ${escapeHtml(s.mc_version)} · ${s.mods_count} модов · ${formatBytes(s.size_bytes)} · ${new Date(s.created_at * 1000).toLocaleString()}</div>
+            <div class="mig-sub">${escapeHtml((s.loader || "").toUpperCase())} ${escapeHtml(s.mc_version)} · ${s.mods_count} ${en ? "mods" : "модов"} · ${formatBytes(s.size_bytes)} · ${new Date(s.created_at * 1000).toLocaleString()}</div>
           </div>
         </div>
         <div class="header-actions" style="gap:6px">
-          <button type="button" class="btn btn-primary btn-sm" onclick="window.restoreInstSnapshot('${escapeHtml(s.filename)}')">Восстановить</button>
+          <button type="button" class="btn btn-primary btn-sm" onclick="window.restoreInstSnapshot('${escapeHtml(s.filename)}')">${en ? "Restore" : "Восстановить"}</button>
           <button type="button" class="btn btn-danger btn-sm" onclick="window.deleteInstSnapshot('${escapeHtml(s.filename)}')">✕</button>
         </div>
       </div>`
@@ -5857,7 +5932,7 @@ window.restoreInstSnapshot = async (filename) => {
     }
     await refreshDetailMods();
     closeModal("modal-inst-snapshots");
-    showToast("Сборка восстановлена из снапшота", "success");
+    showToast(_isEn() ? "Instance restored from snapshot" : "Сборка восстановлена из снапшота", "success");
   } catch (e) {
     showToast(String(e), "error");
   }
@@ -5876,6 +5951,7 @@ function bindInstanceToolsUI() {
     healthBtn.onclick = async () => {
       const instId = state.detailInstanceId;
       if (!instId) return;
+      const en = _isEn();
       const sumEl = document.getElementById("mh-summary");
       const bodyEl = document.getElementById("mh-body");
       const instBtn = document.getElementById("btn-mh-install-missing");
@@ -5883,7 +5959,7 @@ function bindInstanceToolsUI() {
       sumEl.classList.add("hidden");
       instBtn.classList.add("hidden");
       footEl.textContent = "";
-      bodyEl.innerHTML = `<div class="empty-state"><h3>Проверка .jar файлов...</h3></div>`;
+      bodyEl.innerHTML = `<div class="empty-state"><h3>${en ? "Scanning .jar files..." : "Проверка .jar файлов..."}</h3></div>`;
       openModal("modal-mod-health");
 
       try {
@@ -5895,13 +5971,13 @@ function bindInstanceToolsUI() {
 
         sumEl.classList.remove("hidden");
         sumEl.innerHTML = `
-          <span class="mig-status-pill compatible">Проверено .jar: ${rep.total_jars}</span>
-          <span class="mig-status-pill ${misCnt ? "missing" : "ready"}">Не хватает зависимостей: ${misCnt}</span>
-          <span class="mig-status-pill ${dupCnt ? "missing" : "ready"}">Дубликаты: ${dupCnt}</span>
-          <span class="mig-status-pill ${ldrCnt ? "missing" : "ready"}">Другой лоадер: ${ldrCnt}</span>`;
+          <span class="mig-status-pill compatible">${en ? `Scanned .jar: ${rep.total_jars}` : `Проверено .jar: ${rep.total_jars}`}</span>
+          <span class="mig-status-pill ${misCnt ? "missing" : "ready"}">${en ? `Missing deps: ${misCnt}` : `Не хватает зависимостей: ${misCnt}`}</span>
+          <span class="mig-status-pill ${dupCnt ? "missing" : "ready"}">${en ? `Duplicates: ${dupCnt}` : `Дубликаты: ${dupCnt}`}</span>
+          <span class="mig-status-pill ${ldrCnt ? "missing" : "ready"}">${en ? `Wrong loader: ${ldrCnt}` : `Другой лоадер: ${ldrCnt}`}</span>`;
 
         if (!dupCnt && !misCnt && !ldrCnt) {
-          bodyEl.innerHTML = `<div class="empty-state"><h3>Конфликтов и недостающих библиотек не найдено</h3><p>Все ${rep.total_jars} активных модов выглядят совместимыми.</p></div>`;
+          bodyEl.innerHTML = `<div class="empty-state"><h3>${en ? "No conflicts or missing libraries found" : "Конфликтов и недостающих библиотек не найдено"}</h3><p>${en ? `All ${rep.total_jars} active mods look compatible.` : `Все ${rep.total_jars} активных модов выглядят совместимыми.`}</p></div>`;
           return;
         }
 
@@ -5911,11 +5987,11 @@ function bindInstanceToolsUI() {
             <div class="mig-row is-missing" style="opacity:1">
               <div class="mig-left">
                 <div class="mig-meta">
-                  <div class="mig-name">Не найден мод: ${escapeHtml(dep.dep_id)}</div>
-                  <div class="mig-sub">Требуется для: ${escapeHtml((dep.required_by || []).join(", "))}</div>
+                  <div class="mig-name">${en ? `Missing mod: ${escapeHtml(dep.dep_id)}` : `Не найден мод: ${escapeHtml(dep.dep_id)}`}</div>
+                  <div class="mig-sub">${en ? "Required by:" : "Требуется для:"} ${escapeHtml((dep.required_by || []).join(", "))}</div>
                 </div>
               </div>
-              <span class="mig-status-pill missing">Зависимость</span>
+              <span class="mig-status-pill missing">${en ? "Dependency" : "Зависимость"}</span>
             </div>`);
         }
         for (const d of rep.duplicates || []) {
@@ -5923,11 +5999,11 @@ function bindInstanceToolsUI() {
             <div class="mig-row is-missing" style="opacity:1">
               <div class="mig-left">
                 <div class="mig-meta">
-                  <div class="mig-name">Дубликат ID: ${escapeHtml(d.mod_id)}</div>
+                  <div class="mig-name">${en ? `Duplicate ID: ${escapeHtml(d.mod_id)}` : `Дубликат ID: ${escapeHtml(d.mod_id)}`}</div>
                   <div class="mig-sub">${escapeHtml((d.files || []).join(" · "))}</div>
                 </div>
               </div>
-              <span class="mig-status-pill missing">Дубликат</span>
+              <span class="mig-status-pill missing">${en ? "Duplicate" : "Дубликат"}</span>
             </div>`);
         }
         for (const lm of rep.loader_mismatch || []) {
@@ -5936,10 +6012,10 @@ function bindInstanceToolsUI() {
               <div class="mig-left">
                 <div class="mig-meta">
                   <div class="mig-name">${escapeHtml(lm.name)} (${escapeHtml(lm.filename)})</div>
-                  <div class="mig-sub">Мод для ${escapeHtml((lm.jar_loaders || []).join("/"))}, а сборка на ${escapeHtml(lm.expected_loader)}</div>
+                  <div class="mig-sub">${en ? `Mod targets ${escapeHtml((lm.jar_loaders || []).join("/"))}, instance uses ${escapeHtml(lm.expected_loader)}` : `Мод для ${escapeHtml((lm.jar_loaders || []).join("/"))}, а сборка на ${escapeHtml(lm.expected_loader)}`}</div>
                 </div>
               </div>
-              <span class="mig-status-pill missing">Конфликт</span>
+              <span class="mig-status-pill missing">${en ? "Conflict" : "Конфликт"}</span>
             </div>`);
         }
         bodyEl.innerHTML = sections.join("");
@@ -5952,9 +6028,9 @@ function bindInstanceToolsUI() {
               const ids = (rep.missing || []).map((x) => x.dep_id);
               const res = await api().install_missing_dependencies(instId, ids);
               await refreshDetailMods();
-              const okNote = res.installed?.length ? `Установлено: ${res.installed.join(", ")}` : "";
-              const failNote = res.failed?.length ? `Не найдено автоматически: ${res.failed.join(", ")}` : "";
-              showToast([okNote, failNote].filter(Boolean).join(" · ") || "Готово", res.installed?.length ? "success" : "info");
+              const okNote = res.installed?.length ? `${en ? "Installed:" : "Установлено:"} ${res.installed.join(", ")}` : "";
+              const failNote = res.failed?.length ? `${en ? "Not found automatically:" : "Не найдено автоматически:"} ${res.failed.join(", ")}` : "";
+              showToast([okNote, failNote].filter(Boolean).join(" · ") || (en ? "Done" : "Готово"), res.installed?.length ? "success" : "info");
               healthBtn.click();
             } catch (err) {
               showToast(String(err), "error");
@@ -5964,7 +6040,7 @@ function bindInstanceToolsUI() {
           };
         }
       } catch (e) {
-        bodyEl.innerHTML = `<div class="empty-state"><h3>Ошибка проверки</h3><p>${escapeHtml(e)}</p></div>`;
+        bodyEl.innerHTML = `<div class="empty-state"><h3>${en ? "Check Error" : "Ошибка проверки"}</h3><p>${escapeHtml(e)}</p></div>`;
       }
     };
   }
@@ -5989,7 +6065,7 @@ function bindInstanceToolsUI() {
         await api().create_instance_snapshot(instId, lbl);
         document.getElementById("snap-label-input").value = "";
         await _refreshSnapshotsModalList();
-        showToast("Снапшот сборки создан", "success");
+        showToast(_isEn() ? "Instance snapshot created" : "Снапшот сборки создан", "success");
       } catch (e) {
         showToast(String(e), "error");
       } finally {
