@@ -215,6 +215,115 @@ def _merge_search_hits(mr_hits: list[dict[str, Any]], cf_hits: list[dict[str, An
     return merged
 
 
+_VIDEO_EXT_RE = re.compile(r"\.(?:mp4|webm|mov|m4v|ogv)(?:$|[?#])", re.IGNORECASE)
+_IMGUR_GIFV_RE = re.compile(r"^(https?://(?:i\.)?imgur\.com/([A-Za-z0-9]+))\.gifv(?:$|[?#])", re.IGNORECASE)
+_YT_ID_RE = re.compile(
+    r"(?:youtube(?:-nocookie)?\.com/(?:watch\?(?:[^\"'\s<>)]*&)?v=|embed/|shorts/)|youtu\.be/)([A-Za-z0-9_-]{11})",
+    re.IGNORECASE,
+)
+_HTML_VIDEO_SRC_RE = re.compile(r"<(?:video|source)\b[^>]*\bsrc=[\"']([^\"']+)[\"']", re.IGNORECASE)
+_DIRECT_VIDEO_URL_RE = re.compile(
+    r"(https?://[^\s\"'<>)\]]+\.(?:mp4|webm|mov|m4v|gifv)(?:\?[^\s\"'<>)\]]*)?)",
+    re.IGNORECASE,
+)
+_HTML_IMG_SRC_RE = re.compile(r"<img\b[^>]*\bsrc=[\"']([^\"']+)[\"']", re.IGNORECASE)
+_MD_IMG_RE = re.compile(r"!\[[^\]]*\]\((https?://[^\s)\"'>]+)\)")
+_SKIP_BADGE_HOST_RE = re.compile(
+    r"(?:shields\.io|badgen\.net|badge\.fury\.io|bstats\.org|ko-fi\.com|patreon\.com|opencollective\.com|discord(?:app)?\.com|bisecthosting|apexminecrafthosting|creeperhost|nodecraft)",
+    re.IGNORECASE,
+)
+
+
+def _extract_project_media(
+    gallery_raw: list[dict[str, Any]] | None = None,
+    body_text: str = "",
+    cf_screenshots: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Extract normalized images, direct HTML5 videos, and YouTube videos for a project."""
+    videos: list[dict[str, Any]] = []
+    images: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
+
+    def _add_video(url: str, title: str = "", thumb: str = "") -> None:
+        u = (url or "").strip()
+        if not u.startswith(("http://", "https://")):
+            return
+        m_gifv = _IMGUR_GIFV_RE.match(u)
+        if m_gifv:
+            u = f"{m_gifv.group(1)}.mp4"
+            if not thumb:
+                thumb = f"https://i.imgur.com/{m_gifv.group(2)}h.jpg"
+        k = f"v:{u.split('?', 1)[0]}"
+        if k in seen_keys:
+            return
+        seen_keys.add(k)
+        videos.append({"kind": "video", "url": u, "thumb": thumb, "title": title or "Video"})
+
+    def _add_youtube(vid_id: str, title: str = "") -> None:
+        vid = (vid_id or "").strip()
+        if not vid:
+            return
+        k = f"yt:{vid}"
+        if k in seen_keys:
+            return
+        seen_keys.add(k)
+        videos.append(
+            {
+                "kind": "youtube",
+                "video_id": vid,
+                "url": f"https://www.youtube.com/watch?v={vid}",
+                "thumb": f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
+                "title": title or "YouTube Video",
+            }
+        )
+
+    def _add_image(url: str, title: str = "", thumb: str = "") -> None:
+        u = (url or "").strip()
+        if not u.startswith(("http://", "https://")):
+            return
+        if _VIDEO_EXT_RE.search(u) or _IMGUR_GIFV_RE.match(u):
+            _add_video(u, title=title, thumb=thumb)
+            return
+        k = f"img:{u}"
+        if k in seen_keys:
+            return
+        seen_keys.add(k)
+        images.append({"kind": "image", "url": u, "thumb": thumb or u, "title": title or ""})
+
+    for g in gallery_raw or []:
+        if isinstance(g, dict):
+            u = g.get("raw_url") or g.get("url") or ""
+            th = g.get("url") or u
+            _add_image(u, title=g.get("title") or "", thumb=th)
+        elif isinstance(g, str):
+            _add_image(g)
+
+    for s in cf_screenshots or []:
+        if isinstance(s, dict):
+            u = s.get("url") or ""
+            th = s.get("thumbnailUrl") or u
+            _add_image(u, title=s.get("title") or "", thumb=th)
+
+    body = body_text or ""
+    if body:
+        for src_url in _HTML_VIDEO_SRC_RE.findall(body):
+            _add_video(src_url)
+        for direct_url in _DIRECT_VIDEO_URL_RE.findall(body):
+            _add_video(direct_url)
+        for yt_id in _YT_ID_RE.findall(body):
+            _add_youtube(yt_id)
+
+        if len(images) < 8:
+            for img_url in _HTML_IMG_SRC_RE.findall(body) + _MD_IMG_RE.findall(body):
+                if _SKIP_BADGE_HOST_RE.search(img_url):
+                    continue
+                _add_image(img_url)
+                if len(images) >= 8:
+                    break
+
+    return (videos[:4] + images[:8])[:12]
+
+
 class ModRepository:
     """Handles searching, installing, and auto-updating mods from Modrinth and CurseForge."""
 
@@ -581,7 +690,12 @@ class ModRepository:
                     }
                 )
 
-            gallery = [g.get("url") for g in proj.get("gallery", []) if g.get("url")]
+            raw_gallery = proj.get("gallery", [])
+            media_items = _extract_project_media(
+                gallery_raw=raw_gallery,
+                body_text=proj.get("body", ""),
+            )
+            gallery = [m["thumb"] or m["url"] for m in media_items if m["kind"] == "image"][:8]
             result = {
                 "source": "modrinth",
                 "id": proj["id"],
@@ -593,7 +707,8 @@ class ModRepository:
                 "downloads": proj.get("downloads", 0),
                 "categories": proj.get("categories", []),
                 "project_type": proj.get("project_type", "mod"),
-                "gallery": gallery[:8],
+                "gallery": gallery,
+                "media": media_items,
                 "url": f"https://modrinth.com/{proj.get('project_type', 'mod')}/{proj.get('slug', proj['id'])}",
                 "versions": versions,
             }
@@ -610,11 +725,19 @@ class ModRepository:
         if used_cf_loader:
             f_params["modLoaderType"] = CF_LOADER_MAP[loader.lower()]
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        def _safe_cf_desc() -> str:
+            try:
+                return str(self._cf_get(f"/mods/{project_id}/description", req_timeout=8).get("data") or "")
+            except Exception:
+                return ""
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
             f_proj = pool.submit(self._cf_get, f"/mods/{project_id}")
             f_files = pool.submit(self._cf_get, f"/mods/{project_id}/files", f_params)
+            f_desc = pool.submit(_safe_cf_desc)
             proj = f_proj.result().get("data", {})
             files_raw = f_files.result().get("data", [])
+            cf_desc_html = f_desc.result()
 
         cf_ptype = cf_class_rev.get(int(proj.get("classId") or 6), "mod")
         if used_cf_loader and cf_ptype not in ("mod", "modpack"):
@@ -664,20 +787,25 @@ class ModRepository:
 
         logo = proj.get("logo") or {}
         authors = proj.get("authors") or []
-        gallery = [s.get("url") for s in (proj.get("screenshots") or []) if s.get("url")]
+        media_items = _extract_project_media(
+            body_text=cf_desc_html,
+            cf_screenshots=proj.get("screenshots") or [],
+        )
+        gallery = [m["thumb"] or m["url"] for m in media_items if m["kind"] == "image"][:8]
         result = {
             "source": "curseforge",
             "id": str(proj.get("id", project_id)),
             "slug": proj.get("slug", ""),
             "title": proj.get("name", ""),
             "description": proj.get("summary", ""),
-            "body": proj.get("summary", ""),
+            "body": cf_desc_html or proj.get("summary", ""),
             "author": authors[0].get("name", "") if authors else "",
             "icon_url": logo.get("thumbnailUrl") or logo.get("url") or "",
             "downloads": int(proj.get("downloadCount", 0)),
             "categories": [c.get("name", "") for c in (proj.get("categories") or [])],
             "project_type": cf_ptype,
-            "gallery": gallery[:8],
+            "gallery": gallery,
+            "media": media_items,
             "url": (proj.get("links") or {}).get("websiteUrl", ""),
             "versions": versions,
         }

@@ -1255,6 +1255,29 @@
     </div>
   </div>
 
+  <!-- MODAL: MOD MEDIA PREVIEW (PHOTO / VIDEO / YOUTUBE) -->
+  <div id="modal-mod-media" class="modal-backdrop hidden">
+    <div class="modal glass-panel modal-lg md-media-modal-box">
+      <div class="modal-header">
+        <div>
+          <h2 id="md-media-title">Предпросмотр</h2>
+          <p class="muted" id="md-media-meta"></p>
+        </div>
+        <div class="header-actions" style="gap:8px">
+          <button type="button" class="btn btn-glass btn-sm hidden" id="btn-md-media-ext">↗ Открыть</button>
+          <button class="modal-close" data-close="modal-mod-media">✕</button>
+        </div>
+      </div>
+      <div class="modal-body" style="padding:14px 18px 18px;">
+        <div class="md-media-viewer">
+          <button type="button" class="md-media-nav-btn" id="btn-md-media-prev" title="Назад">‹</button>
+          <div id="md-media-stage" class="md-media-stage"></div>
+          <button type="button" class="md-media-nav-btn" id="btn-md-media-next" title="Вперёд">›</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- MODAL: PRISM LAUNCHER IMPORTER -->
   <div id="modal-prism-import" class="modal-backdrop hidden">
     <div class="modal glass-panel">

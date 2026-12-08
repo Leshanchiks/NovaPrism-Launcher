@@ -6,11 +6,13 @@ import ctypes
 import ctypes.wintypes as wt
 import json
 import os
+import re
 import shutil
 import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -245,6 +247,8 @@ class NovaAPI:
         self._maximized = False
         self._last_progress_emit = 0.0
         self._allow_exit = False
+        self._media_srv_port = 0
+        self._media_srv_lock = threading.Lock()
         self._tray_window: webview.Window | None = None
         self._tray_popup_styled = False
         self._tray_shown_at = 0.0
@@ -1220,6 +1224,51 @@ class NovaAPI:
             os.startfile(target)
             return True
         return False
+
+    def _ensure_media_embed_server(self) -> int:
+        with self._media_srv_lock:
+            if self._media_srv_port:
+                return self._media_srv_port
+
+            class _MediaEmbedHandler(BaseHTTPRequestHandler):
+                def do_GET(self) -> None:
+                    m = re.match(r"^/yt/([A-Za-z0-9_-]{11})(?:$|\?)", self.path or "")
+                    if not m:
+                        self.send_response(404)
+                        self.end_headers()
+                        return
+                    vid = m.group(1)
+                    html = (
+                        "<!doctype html><html><head><meta charset='utf-8'>"
+                        "<style>html,body,iframe{margin:0;padding:0;width:100%;height:100%;"
+                        "background:#070a10;border:0;overflow:hidden}</style></head><body>"
+                        f"<iframe src='https://www.youtube.com/embed/{vid}?autoplay=1&rel=0&playsinline=1' "
+                        "allow='accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen' "
+                        "allowfullscreen referrerpolicy='strict-origin-when-cross-origin'></iframe>"
+                        "</body></html>"
+                    ).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(len(html)))
+                    self.end_headers()
+                    self.wfile.write(html)
+
+                def log_message(self, format: str, *args: Any) -> None:
+                    return
+
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), _MediaEmbedHandler)
+            srv.daemon_threads = True
+            self._media_srv_port = int(srv.server_address[1])
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            return self._media_srv_port
+
+    def get_media_embed_url(self, video_id: str) -> str:
+        vid = str(video_id or "").strip()
+        if not re.fullmatch(r"[A-Za-z0-9_-]{11}", vid):
+            return ""
+        port = self._ensure_media_embed_server()
+        return f"http://127.0.0.1:{port}/yt/{vid}"
 
     # ---- Smart Presets ----
 

@@ -188,6 +188,13 @@ function openModal(id) {
 
 function closeModal(id) {
   document.getElementById(id).classList.add("hidden");
+  if (id === "modal-mod-media") {
+    const stage = document.getElementById("md-media-stage");
+    if (stage) stage.innerHTML = "";
+  } else if (id === "modal-mod-detail") {
+    const gal = document.getElementById("md-gallery");
+    if (gal) gal.querySelectorAll("video").forEach((v) => v.pause());
+  }
 }
 
 function _syncSegmentedSlider(segEl, instant = false) {
@@ -1992,6 +1999,60 @@ window.quickInstallMod = async (source, projectId, projectType) => {
   }
 };
 
+window.openModMediaPreview = async (idx) => {
+  const items = state.currentModDetail?.mediaItems || [];
+  if (!items.length) return;
+  const safeIdx = Math.max(0, Math.min(items.length - 1, Number(idx) || 0));
+  const item = items[safeIdx];
+  const en = _isEn();
+
+  document.getElementById("md-media-title").textContent = state.currentModDetail?.title || (en ? "Media Preview" : "Предпросмотр");
+  const kindLbl =
+    item.kind === "youtube" ? "YouTube" : item.kind === "video" ? (en ? "Video" : "Видео") : (en ? "Image" : "Изображение");
+  document.getElementById("md-media-meta").textContent = `${kindLbl} · ${safeIdx + 1} / ${items.length}${item.title && item.title !== "YouTube Video" && item.title !== "Video" ? ` · ${item.title}` : ""}`;
+
+  const extBtn = document.getElementById("btn-md-media-ext");
+  if (extBtn) {
+    const extUrl = item.url || state.currentModDetail?.url || "";
+    extBtn.classList.toggle("hidden", !extUrl);
+    extBtn.onclick = () => window.openModWebsite(extUrl);
+  }
+
+  const prevBtn = document.getElementById("btn-md-media-prev");
+  const nextBtn = document.getElementById("btn-md-media-next");
+  if (prevBtn) {
+    prevBtn.disabled = safeIdx <= 0;
+    prevBtn.onclick = () => window.openModMediaPreview(safeIdx - 1);
+  }
+  if (nextBtn) {
+    nextBtn.disabled = safeIdx >= items.length - 1;
+    nextBtn.onclick = () => window.openModMediaPreview(safeIdx + 1);
+  }
+
+  const stage = document.getElementById("md-media-stage");
+  openModal("modal-mod-media");
+
+  if (item.kind === "youtube" && item.video_id) {
+    stage.innerHTML = `<div class="muted">${en ? "Loading player..." : "Загрузка плеера..."}</div>`;
+    try {
+      const embedUrl = await api().get_media_embed_url(item.video_id);
+      if (!document.getElementById("modal-mod-media").classList.contains("hidden")) {
+        if (embedUrl) {
+          stage.innerHTML = `<iframe src="${escapeHtml(embedUrl)}" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen></iframe>`;
+        } else {
+          stage.innerHTML = `<div class="empty-state"><p>${en ? "Could not load embed" : "Не удалось открыть плеер"}</p></div>`;
+        }
+      }
+    } catch (e) {
+      stage.innerHTML = `<div class="muted">${escapeHtml(String(e))}</div>`;
+    }
+  } else if (item.kind === "video") {
+    stage.innerHTML = `<video src="${escapeHtml(item.url)}" ${item.thumb ? `poster="${escapeHtml(item.thumb)}"` : ""} controls autoplay playsinline preload="auto"></video>`;
+  } else {
+    stage.innerHTML = `<img src="${escapeHtml(item.url || item.thumb)}" alt="" />`;
+  }
+};
+
 window.openModDetail = async (source, projectId, projectType, allSources = null, instanceIdOverride = null) => {
   const instId = instanceIdOverride || document.getElementById("mod-target-instance").value || state.instances[0]?.id || "";
   const inst = state.instances.find((i) => i.id === instId);
@@ -2076,9 +2137,38 @@ window.openModDetail = async (source, projectId, projectType, allSources = null,
     }
     document.getElementById("md-desc").textContent = details.description;
 
+    const rawMedia = Array.isArray(details.media) && details.media.length
+      ? details.media
+      : (details.gallery || []).map((u) => ({ kind: "image", url: u, thumb: u, title: "" }));
+    state.currentModDetail.mediaItems = rawMedia;
+
     const gallery = document.getElementById("md-gallery");
-    gallery.innerHTML = (details.gallery || []).map((u) => `<img src="${escapeHtml(u)}" alt=""/>`).join("");
-    gallery.classList.toggle("hidden", !(details.gallery || []).length);
+    gallery.innerHTML = rawMedia
+      .map((item, idx) => {
+        if (item.kind === "youtube") {
+          const th = item.thumb || `https://i.ytimg.com/vi/${encodeURIComponent(item.video_id || "")}/hqdefault.jpg`;
+          return `
+            <button type="button" class="md-media-card is-video" onclick="window.openModMediaPreview(${idx})" title="${escapeHtml(item.title || "YouTube Video")}">
+              <img src="${escapeHtml(th)}" alt="" loading="lazy" />
+              <span class="md-media-play-badge">▶</span>
+              <span class="md-media-kind-pill">▶ YouTube</span>
+            </button>`;
+        }
+        if (item.kind === "video") {
+          return `
+            <button type="button" class="md-media-card is-video" onclick="window.openModMediaPreview(${idx})" title="${escapeHtml(item.title || (en ? "Video" : "Видео"))}">
+              <video src="${escapeHtml(item.url)}" ${item.thumb ? `poster="${escapeHtml(item.thumb)}"` : ""} muted loop playsinline preload="metadata" onmouseenter="this.play().catch(()=>{})" onmouseleave="this.pause()"></video>
+              <span class="md-media-play-badge">▶</span>
+              <span class="md-media-kind-pill">▶ ${en ? "Video" : "Видео"}</span>
+            </button>`;
+        }
+        return `
+          <button type="button" class="md-media-card is-image" onclick="window.openModMediaPreview(${idx})" title="${escapeHtml(item.title || (en ? "Screenshot" : "Скриншот"))}">
+            <img src="${escapeHtml(item.thumb || item.url)}" alt="" loading="lazy" />
+          </button>`;
+      })
+      .join("");
+    gallery.classList.toggle("hidden", !rawMedia.length);
 
     const verSel = document.getElementById("md-version-select");
     if (details.versions?.length) {
