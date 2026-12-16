@@ -2035,13 +2035,15 @@ window.openModMediaPreview = async (idx) => {
   if (item.kind === "youtube" && item.video_id) {
     stage.innerHTML = `<div class="muted">${en ? "Loading player..." : "Загрузка плеера..."}</div>`;
     try {
-      const embedUrl = await api().get_media_embed_url(item.video_id);
+      let embedUrl = item.embed_url || "";
+      if (!embedUrl && typeof api()?.get_media_embed_url === "function") {
+        embedUrl = await api().get_media_embed_url(item.video_id);
+      }
+      if (!embedUrl) {
+        embedUrl = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(item.video_id)}?autoplay=1&rel=0`;
+      }
       if (!document.getElementById("modal-mod-media").classList.contains("hidden")) {
-        if (embedUrl) {
-          stage.innerHTML = `<iframe src="${escapeHtml(embedUrl)}" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen></iframe>`;
-        } else {
-          stage.innerHTML = `<div class="empty-state"><p>${en ? "Could not load embed" : "Не удалось открыть плеер"}</p></div>`;
-        }
+        stage.innerHTML = `<iframe src="${escapeHtml(embedUrl)}" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen" allowfullscreen></iframe>`;
       }
     } catch (e) {
       stage.innerHTML = `<div class="muted">${escapeHtml(String(e))}</div>`;
@@ -2953,6 +2955,154 @@ async function initApp() {
         .join("");
     }
     openModal("modal-prism-import");
+  };
+
+  // Millida pack link / code & local profile importer
+  const _runMillidaLookup = async () => {
+    const en = _isEn();
+    const rawCode = document.getElementById("millida-code-input")?.value.trim() || "";
+    const tok = document.getElementById("millida-token-input")?.value.trim() || "";
+    if (!rawCode) {
+      showToast(en ? "Enter a millida.net/p/CODE link or pack code" : "Введите ссылку millida.net/p/КОД или код сборки", "error");
+      return;
+    }
+    const btn = document.getElementById("btn-millida-lookup");
+    const card = document.getElementById("millida-preview-card");
+    if (btn) btn.disabled = true;
+    card?.classList.add("hidden");
+    try {
+      const prev = await api().preview_millida_pack(rawCode, tok);
+      state._millidaPreview = prev;
+      document.getElementById("millida-prev-icon").src = prev.icon_url || "assets/novaprism.svg";
+      document.getElementById("millida-prev-title").textContent = prev.name || `Millida ${prev.code}`;
+      document.getElementById("millida-prev-sub").textContent = [
+        prev.author ? `${en ? "Author" : "Автор"}: ${prev.author}` : "",
+        prev.summary || "",
+      ].filter(Boolean).join(" · ") || prev.url;
+      document.getElementById("millida-prev-loader").textContent = (prev.loader || "vanilla").toUpperCase();
+
+      const pillsEl = document.getElementById("millida-prev-pills");
+      pillsEl.innerHTML = [
+        `Minecraft ${escapeHtml(prev.mc_version)}`,
+        `${prev.mods_count} ${en ? "mods" : "модов"}`,
+        prev.other_files_count ? `${prev.other_files_count} ${en ? "packs/files" : "паков/файлов"}` : "",
+        prev.overrides_count ? `${prev.overrides_count} ${en ? "configs" : "конфигов"}` : "",
+        prev.total_bytes ? formatBytes(prev.total_bytes) : "",
+      ]
+        .filter(Boolean)
+        .map((txt) => `<span class="mig-status-pill">${txt}</span>`)
+        .join("");
+
+      const warnEl = document.getElementById("millida-jars-warn");
+      const customJars = prev.custom_jars || [];
+      if (customJars.length) {
+        const names = customJars.slice(0, 6).map((j) => j.name).join(", ");
+        const tail = customJars.length > 6 ? ` (+${customJars.length - 6})` : "";
+        warnEl.textContent = en
+          ? `This pack also lists ${customJars.length} custom author JAR(s) (${names}${tail}). Millida only serves them to authorized friends — catalog mods & configs will still install normally.`
+          : `В сборке также есть ${customJars.length} авторских JAR (${names}${tail}). Millida выдаёт их только с токеном автора/друга — остальные ${prev.mods_count} модов и конфиги установятся без проблем.`;
+        warnEl.classList.remove("hidden");
+      } else {
+        warnEl.classList.add("hidden");
+      }
+
+      document.getElementById("millida-custom-name").value = prev.name || "";
+      card?.classList.remove("hidden");
+    } catch (e) {
+      showToast(String(e), "error");
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  };
+
+  document.getElementById("btn-import-millida").onclick = async () => {
+    const en = _isEn();
+    state._millidaPreview = null;
+    document.getElementById("millida-preview-card")?.classList.add("hidden");
+    openModal("modal-millida-import");
+    try {
+      const localList = await api().detect_millida_instances();
+      const wrap = document.getElementById("millida-local-wrap");
+      const listEl = document.getElementById("millida-local-list");
+      if (localList && localList.length) {
+        wrap.classList.remove("hidden");
+        listEl.innerHTML = localList
+          .map(
+            (p) => `
+          <div class="prism-row">
+            <div>
+              <strong>${escapeHtml(p.name)}</strong>
+              <div class="muted">MC ${escapeHtml(p.mc_version)} · ${escapeHtml(p.loader)} · ${p.mods_count} ${en ? "mods" : "модов"}</div>
+            </div>
+            <button type="button" class="btn btn-glass btn-sm" onclick="window.doMillidaLocalImport('${escapeHtml(p.name)}')">${en ? "Import" : "Импортировать"}</button>
+          </div>`
+          )
+          .join("");
+      } else {
+        wrap.classList.add("hidden");
+      }
+    } catch (_) {}
+  };
+
+  document.getElementById("btn-millida-lookup").onclick = _runMillidaLookup;
+  document.getElementById("millida-code-input").onkeydown = (e) => {
+    if (e.key === "Enter") _runMillidaLookup();
+  };
+  document.getElementById("millida-code-input").onpaste = () => {
+    setTimeout(() => {
+      const val = document.getElementById("millida-code-input")?.value || "";
+      if (/millida\.net\/p\/[a-z0-9]{8}/i.test(val)) _runMillidaLookup();
+    }, 30);
+  };
+
+  document.getElementById("btn-millida-install").onclick = async () => {
+    const en = _isEn();
+    const rawCode = state._millidaPreview?.code || document.getElementById("millida-code-input")?.value.trim() || "";
+    if (!rawCode) return;
+    const customName = document.getElementById("millida-custom-name")?.value.trim() || "";
+    const tok = document.getElementById("millida-token-input")?.value.trim() || "";
+    const btn = document.getElementById("btn-millida-install");
+    if (btn) btn.disabled = true;
+    try {
+      const res = await api().install_millida_pack(rawCode, customName, tok);
+      if (res?.cancelled) return;
+      state.instances = await api().list_instances();
+      renderInstances();
+      renderTargetInstanceSelect();
+      closeModal("modal-millida-import");
+      const instName = res?.instance?.name || customName || rawCode;
+      const skipJars = res?.skipped_jars || [];
+      const skipNote = skipJars.length
+        ? (en ? ` (skipped ${skipJars.length} private author JARs)` : ` (пропущено ${skipJars.length} приватных JAR автора)`)
+        : "";
+      showToast(
+        en
+          ? `Millida modpack «${instName}» installed (${res?.installed_files || 0} files)${skipNote}`
+          : `Сборка Millida «${instName}» установлена (${res?.installed_files || 0} файлов)${skipNote}`,
+        "success"
+      );
+    } catch (e) {
+      showToast(String(e), "error");
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  };
+
+  window.doMillidaLocalImport = async (profileName) => {
+    const en = _isEn();
+    try {
+      closeModal("modal-millida-import");
+      window.novaOnProgress(en ? `Importing ${profileName} from Millida Launcher...` : `Импорт ${profileName} из Millida Launcher...`, 40, 100);
+      const inst = await api().import_millida_instance(profileName);
+      state.instances = await api().list_instances();
+      renderInstances();
+      renderTargetInstanceSelect();
+      showToast(en ? `Instance «${inst.name}» imported` : `Сборка «${inst.name}» импортирована`, "success");
+    } catch (e) {
+      showToast(String(e), "error");
+    } finally {
+      window.novaOnProgress("", 0, 0);
+    }
   };
 
   // Accounts

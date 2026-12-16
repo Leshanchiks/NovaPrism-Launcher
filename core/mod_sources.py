@@ -10,6 +10,7 @@ import shutil
 import threading
 import time
 import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
 
@@ -234,6 +235,54 @@ _SKIP_BADGE_HOST_RE = re.compile(
 )
 
 
+_MEDIA_EMBED_LOCK = threading.Lock()
+_MEDIA_EMBED_PORT = 0
+
+
+def get_youtube_embed_url(video_id: str) -> str:
+    """Return a localhost loopback wrapper URL so WebView2 file:// UI plays YouTube embeds cleanly."""
+    global _MEDIA_EMBED_PORT
+    vid = str(video_id or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{11}", vid):
+        return ""
+    with _MEDIA_EMBED_LOCK:
+        if not _MEDIA_EMBED_PORT:
+            class _MediaEmbedHandler(BaseHTTPRequestHandler):
+                def do_GET(self) -> None:
+                    m = re.match(r"^/yt/([A-Za-z0-9_-]{11})(?:$|\?)", self.path or "")
+                    if not m:
+                        self.send_response(404)
+                        self.end_headers()
+                        return
+                    y_id = m.group(1)
+                    html = (
+                        "<!doctype html><html><head><meta charset='utf-8'>"
+                        "<meta name='referrer' content='origin'>"
+                        "<style>html,body,iframe{margin:0;padding:0;width:100%;height:100%;"
+                        "background:#070a10;border:0;overflow:hidden}</style></head><body>"
+                        f"<iframe src='https://www.youtube.com/embed/{y_id}?autoplay=1&rel=0&playsinline=1' "
+                        "allow='accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen' "
+                        "allowfullscreen referrerpolicy='origin'></iframe>"
+                        "</body></html>"
+                    ).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
+                    self.send_header("Referrer-Policy", "origin")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(len(html)))
+                    self.end_headers()
+                    self.wfile.write(html)
+
+                def log_message(self, format: str, *args: Any) -> None:
+                    return
+
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), _MediaEmbedHandler)
+            srv.daemon_threads = True
+            _MEDIA_EMBED_PORT = int(srv.server_address[1])
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+        return f"http://127.0.0.1:{_MEDIA_EMBED_PORT}/yt/{vid}"
+
+
 def _extract_project_media(
     gallery_raw: list[dict[str, Any]] | None = None,
     body_text: str = "",
@@ -272,6 +321,7 @@ def _extract_project_media(
                 "kind": "youtube",
                 "video_id": vid,
                 "url": f"https://www.youtube.com/watch?v={vid}",
+                "embed_url": get_youtube_embed_url(vid),
                 "thumb": f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
                 "title": title or "YouTube Video",
             }

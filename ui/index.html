@@ -153,6 +153,10 @@
               <p class="subtitle" data-i18n="instances_sub">Управляйте версиями, модлоадерами и модами в изолированных профилях</p>
             </div>
             <div class="header-actions">
+              <button class="btn btn-glass" id="btn-import-millida" title="Импорт сборок Millida (ссылка millida.net/p/... или локально)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+                <span>Millida</span>
+              </button>
               <button class="btn btn-glass" id="btn-import-prism" title="Импорт из Prism Launcher">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                 <span>Импорт Prism</span>
@@ -1288,6 +1292,55 @@
       <div class="modal-body">
         <p class="muted">Оригинальные сборки в Prism Launcher не изменяются — создаётся чистая копия.</p>
         <div id="prism-import-list" class="prism-import-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: MILLIDA LAUNCHER PACK & INSTANCE IMPORTER -->
+  <div id="modal-millida-import" class="modal-backdrop hidden">
+    <div class="modal glass-panel">
+      <div class="modal-header">
+        <div>
+          <h2>Импорт из Millida Launcher</h2>
+          <p class="muted">Вставьте ссылку millida.net/p/КОД, 8-значный код сборки или перенесите локальный профиль</p>
+        </div>
+        <button class="modal-close" data-close="modal-millida-import">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="millida-input-row">
+          <input type="text" id="millida-code-input" placeholder="https://millida.net/p/UQRAGP7Q или UQRAGP7Q" autocomplete="off" />
+          <button type="button" class="btn btn-primary" id="btn-millida-lookup">Найти</button>
+        </div>
+
+        <details class="millida-token-box">
+          <summary class="muted">Токен Millida (опционально — для закрытых сборок и авторских модов)</summary>
+          <input type="password" id="millida-token-input" placeholder="Bearer токен (если сборка только для друзей)" autocomplete="off" style="margin-top:8px" />
+        </details>
+
+        <div id="millida-preview-card" class="millida-preview-card glass-panel hidden">
+          <div class="millida-preview-head">
+            <img id="millida-prev-icon" class="im-icon" style="width:44px;height:44px;border-radius:10px" src="assets/novaprism.svg" alt="" />
+            <div style="min-width:0; flex:1">
+              <div class="millida-prev-title" id="millida-prev-title">Modpack Name</div>
+              <div class="muted" id="millida-prev-sub" style="font-size:12px"></div>
+            </div>
+            <span class="loader-badge" id="millida-prev-loader">NEOFORGE</span>
+          </div>
+          <div id="millida-prev-pills" class="millida-meta-pills"></div>
+          <div id="millida-jars-warn" class="millida-jars-warn hidden"></div>
+          <label class="field">
+            <span>Название новой сборки</span>
+            <input type="text" id="millida-custom-name" placeholder="Оставить название из Millida" />
+          </label>
+          <div style="display:flex; justify-content:flex-end; gap:8px;">
+            <button type="button" class="btn btn-primary" id="btn-millida-install">Установить сборку</button>
+          </div>
+        </div>
+
+        <div id="millida-local-wrap" class="millida-local-section hidden">
+          <div class="pe-section-title">Локальные сборки Millida на этом ПК</div>
+          <div id="millida-local-list" class="prism-import-list"></div>
+        </div>
       </div>
     </div>
   </div>

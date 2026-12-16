@@ -30,6 +30,47 @@ from .options_preset import apply_game_options_to_instance, parse_options_txt_to
 INSTANCE_META_FILE = ".nova_instance.json"
 MODS_META_FILE = ".nova_mods.json"
 
+MILLIDA_API_V2 = "https://api.millida.net/v2"
+MILLIDA_CODE_ALPHABET = set("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
+MILLIDA_ALLOWED_FILE_HOSTS = {
+    "cdn.modrinth.com",
+    "api.modrinth.com",
+    "mediafilez.forgecdn.net",
+    "edge.forgecdn.net",
+    "media.forgecdn.net",
+    "cdn.millida.net",
+}
+
+
+def normalize_millida_code(raw: str) -> str:
+    """Extract and validate an 8-char Millida share code from a code or millida.net/p/<code> URL."""
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    s = s.split("?", 1)[0].split("#", 1)[0].rstrip("/")
+    if "/" in s:
+        s = s.rsplit("/", 1)[-1]
+    code = "".join(ch for ch in s.upper() if ch.isalnum())
+    if len(code) != 8 or any(ch not in MILLIDA_CODE_ALPHABET for ch in code):
+        return ""
+    return code
+
+
+def _make_dl_session(pool_size: int = 16) -> requests.Session:
+    """Create a Keep-Alive requests session with automatic transient retries."""
+    sess = requests.Session()
+    retry = Retry(
+        total=2,
+        backoff_factor=0.2,
+        status_forcelist=(429, 500, 502, 503, 504),
+        allowed_methods=("GET", "HEAD"),
+    )
+    adapter = HTTPAdapter(pool_connections=pool_size, pool_maxsize=pool_size, max_retries=retry)
+    sess.mount("https://", adapter)
+    sess.mount("http://", adapter)
+    sess.headers.update({"User-Agent": "NovaPrismLauncher/1.1"})
+    return sess
+
 COVER_PRESETS = [
     "emerald",
     "violet",
@@ -1130,6 +1171,417 @@ class InstanceManager:
                 shutil.copy2(s, d)
 
         self.sync_prism_index(new_inst["id"], force=True)
+        return self.get_instance(new_inst["id"])
+
+    # ---- Millida Launcher Pack & Instance Importer ----
+
+    def _fetch_millida_pack_raw(self, code_or_url: str, token: str = "") -> tuple[str, dict[str, Any]]:
+        code = normalize_millida_code(code_or_url)
+        if not code:
+            raise ValueError("Некорректная ссылка или код сборки Millida (ожидается millida.net/p/КОД или 8 символов).")
+        headers = {"User-Agent": "NovaPrismLauncher/1.1", "Accept": "application/json"}
+        tok = (token or "").strip()
+        if tok:
+            headers["Authorization"] = f"Bearer {tok}"
+        sess = _make_dl_session(pool_size=4)
+        resp = sess.get(f"{MILLIDA_API_V2}/launcher/packs/{code}", headers=headers, timeout=20)
+        if resp.status_code == 404:
+            raise ValueError(f"Сборка Millida с кодом «{code}» не найдена.")
+        if resp.status_code in (401, 403):
+            raise RuntimeError("Автор ограничил доступ к этой сборке (только для себя или друзей — укажите токен Millida).")
+        resp.raise_for_status()
+        payload = resp.json()
+        if not isinstance(payload, dict) or not isinstance(payload.get("manifest"), dict):
+            raise RuntimeError("Сервер Millida вернул некорректный манифест сборки.")
+        return code, payload
+
+    def preview_millida_pack(self, code_or_url: str, token: str = "") -> dict[str, Any]:
+        """Fetch metadata and contents preview for a shared Millida modpack without downloading files."""
+        code, payload = self._fetch_millida_pack_raw(code_or_url, token=token)
+        man = payload.get("manifest") or {}
+        files = [
+            f for f in (man.get("files") or [])
+            if isinstance(f, dict) and f.get("envClient") != "unsupported"
+        ]
+        mods_count = sum(1 for f in files if (f.get("kind") or "mod") == "mod")
+        other_files_count = len(files) - mods_count
+        total_bytes = sum(int(f.get("size") or 0) for f in files)
+        jars = [j for j in (man.get("jars") or []) if isinstance(j, dict)]
+        overrides = [o for o in (man.get("overrides") or []) if isinstance(o, dict)]
+        return {
+            "code": code,
+            "url": f"https://millida.net/p/{code}",
+            "name": (man.get("name") or payload.get("name") or f"Millida {code}").strip(),
+            "summary": (man.get("summary") or payload.get("summary") or "").strip(),
+            "author": (payload.get("author") or "").strip(),
+            "mc_version": (man.get("game") or payload.get("game") or "1.21.1").strip(),
+            "loader": (man.get("loader") or payload.get("loader") or "vanilla").strip().lower(),
+            "loader_version": (man.get("loaderVersion") or "").strip(),
+            "ram_recommended_mb": int(man.get("ramRecommendedMb") or man.get("ramMinMb") or 0),
+            "icon_url": (man.get("icon") or "").strip(),
+            "mods_count": mods_count,
+            "other_files_count": other_files_count,
+            "overrides_count": len(overrides),
+            "total_bytes": total_bytes,
+            "custom_jars": [
+                {"name": Path(str(j.get("path", ""))).name, "size": int(j.get("size") or 0), "sha512": str(j.get("sha512") or "")}
+                for j in jars
+            ],
+        }
+
+    def install_millida_pack(
+        self,
+        code_or_url: str,
+        custom_name: str = "",
+        token: str = "",
+        loader_version_resolver: Callable[[str, str], str] | None = None,
+        progress_cb: Callable[[str, int, int], None] | None = None,
+        cancel_event: Any = None,
+    ) -> dict[str, Any]:
+        """Download and create an instance from a Millida share link (millida.net/p/<code>) or 8-char code."""
+        from urllib.parse import urlparse
+
+        if cancel_event is not None and cancel_event.is_set():
+            raise InterruptedError("Импорт сборки Millida прерван.")
+
+        code, payload = self._fetch_millida_pack_raw(code_or_url, token=token)
+        man = payload.get("manifest") or {}
+
+        mc_version = (man.get("game") or payload.get("game") or "1.21.1").strip()
+        raw_loader = (man.get("loader") or payload.get("loader") or "vanilla").strip().lower()
+        loader = raw_loader if raw_loader in ("vanilla", "fabric", "forge", "neoforge", "quilt") else "vanilla"
+        loader_version = (man.get("loaderVersion") or "").strip()
+        if not loader_version and loader != "vanilla" and loader_version_resolver is not None:
+            try:
+                loader_version = loader_version_resolver(loader, mc_version) or ""
+            except Exception:
+                loader_version = ""
+
+        files_all = [
+            f for f in (man.get("files") or [])
+            if isinstance(f, dict) and f.get("envClient") != "unsupported" and f.get("url") and f.get("path")
+        ]
+        overrides = [o for o in (man.get("overrides") or []) if isinstance(o, dict) and o.get("path")]
+        custom_jars = [j for j in (man.get("jars") or []) if isinstance(j, dict) and j.get("path")]
+        if not files_all and not custom_jars:
+            raise RuntimeError("В этой сборке Millida нет файлов для скачивания.")
+
+        inst_name = (custom_name or man.get("name") or payload.get("name") or f"Millida {code}").strip()
+        summary = (man.get("summary") or payload.get("summary") or f"Millida ({code})").strip()
+
+        ram_rec = int(man.get("ramRecommendedMb") or man.get("ramMinMb") or 0)
+        instance = self.create_instance(
+            name=inst_name,
+            mc_version=mc_version,
+            loader=loader,
+            loader_version=loader_version,
+            cover="cyan",
+            icon="pack",
+            notes=summary,
+        )
+        if ram_rec >= 2048:
+            ram_clamped = max(1024, min(16384, (ram_rec // 512) * 512))
+            self.update_instance(instance["id"], {"ram_mb": ram_clamped})
+
+        inst_dir = self._instance_path(instance["id"])
+        mc_dir = self.get_mc_dir(instance["id"])
+        mc_root = mc_dir.resolve()
+        tls = threading.local()
+
+        def _worker_sess() -> requests.Session:
+            sess = getattr(tls, "session", None)
+            if sess is None:
+                sess = _make_dl_session(pool_size=16)
+                tls.session = sess
+            return sess
+
+        def _safe_target(rel_raw: str) -> Path:
+            rel = str(rel_raw or "").lstrip("/\\")
+            out_path = (mc_root / rel).resolve()
+            if mc_root != out_path and mc_root not in out_path.parents:
+                raise ValueError(f"Недопустимый путь в сборке Millida: {rel}")
+            return out_path
+
+        try:
+            # Optional custom pack icon from HTTPS URL
+            icon_url = (man.get("icon") or "").strip()
+            if icon_url.startswith("https://"):
+                try:
+                    ir = _worker_sess().get(icon_url, timeout=10)
+                    if ir.status_code == 200 and ir.content:
+                        from io import BytesIO
+                        with Image.open(BytesIO(ir.content)) as im:
+                            rgba = im.convert("RGBA")
+                            rgba.thumbnail((256, 256), Image.Resampling.LANCZOS)
+                            rgba.save(inst_dir / ".nova_icon.png", format="PNG")
+                        self.update_instance(instance["id"], {"icon": "custom"})
+                except Exception:
+                    pass
+
+            total_files = max(1, len(files_all))
+            if progress_cb:
+                progress_cb(f"Скачивание сборки Millida (0/{total_files})...", 0, total_files)
+
+            downloaded_mods: list[tuple[str, dict[str, Any]]] = []
+
+            def _download_entry(entry: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise InterruptedError("Импорт сборки Millida прерван.")
+                url = str(entry.get("url") or "").strip()
+                parsed = urlparse(url)
+                host = (parsed.hostname or "").lower()
+                if parsed.scheme != "https" or host not in MILLIDA_ALLOWED_FILE_HOSTS:
+                    raise ValueError(f"Неразрешённый источник файла в манифесте Millida: {host}")
+
+                out_path = _safe_target(entry["path"])
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                exp_sha1 = str(entry.get("sha1") or "").strip().lower()
+
+                actual_sha1 = ""
+                if out_path.is_file() and exp_sha1:
+                    h_ex = hashlib.sha1()
+                    with out_path.open("rb") as ef:
+                        for buf in iter(lambda: ef.read(262144), b""):
+                            h_ex.update(buf)
+                    if h_ex.hexdigest().lower() == exp_sha1:
+                        actual_sha1 = exp_sha1
+
+                if not actual_sha1:
+                    tmp = out_path.with_suffix(out_path.suffix + ".part")
+                    try:
+                        with _worker_sess().get(url, stream=True, timeout=30) as resp:
+                            resp.raise_for_status()
+                            h_dl = hashlib.sha1()
+                            with tmp.open("wb") as df:
+                                for chunk in resp.iter_content(chunk_size=262144):
+                                    if cancel_event is not None and cancel_event.is_set():
+                                        df.close()
+                                        tmp.unlink(missing_ok=True)
+                                        raise InterruptedError("Импорт сборки Millida прерван.")
+                                    if chunk:
+                                        df.write(chunk)
+                                        h_dl.update(chunk)
+                            actual_sha1 = h_dl.hexdigest().lower()
+                            if exp_sha1 and actual_sha1 != exp_sha1:
+                                tmp.unlink(missing_ok=True)
+                                raise ValueError(f"SHA-1 mismatch for {out_path.name}")
+                            tmp.replace(out_path)
+                    except InterruptedError:
+                        raise
+                    except Exception:
+                        tmp.unlink(missing_ok=True)
+                        raise
+
+                rel_norm = str(entry.get("path") or "").replace("\\", "/")
+                if (entry.get("kind") == "mod" or rel_norm.startswith("mods/")) and out_path.name.lower().endswith(".jar"):
+                    src_name = "modrinth" if "modrinth.com" in host else ("curseforge" if "forgecdn.net" in host else "local")
+                    pid = str(entry.get("projectId") or "")
+                    vid = str(entry.get("versionId") or "")
+                    rec = {
+                        "source": src_name,
+                        "project_id": pid,
+                        "slug": "",
+                        "project_url": _resolve_project_url(src_name, pid, "", "", "mod"),
+                        "project_name": out_path.stem,
+                        "version_id": vid,
+                        "version_number": "",
+                        "icon_url": "",
+                        "author": "",
+                        "sha1": exp_sha1 or actual_sha1,
+                        "update_available": None,
+                    }
+                    return out_path.name, rec
+                return out_path.name, None
+
+            if files_all:
+                done_cnt = 0
+                with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+                    futures = [pool.submit(_download_entry, f) for f in files_all]
+                    for fut in concurrent.futures.as_completed(futures):
+                        fname, mod_rec = fut.result()
+                        if mod_rec is not None:
+                            downloaded_mods.append((fname, mod_rec))
+                        done_cnt += 1
+                        if progress_cb and (done_cnt == total_files or done_cnt % 4 == 0 or total_files <= 16):
+                            progress_cb(f"Скачивание модов Millida ({done_cnt}/{total_files})...", done_cnt, total_files)
+
+            # Write verified inline config overrides (base64 + sha1)
+            overrides_written = 0
+            if overrides:
+                if progress_cb:
+                    progress_cb(f"Запись конфигов ({len(overrides)})...", total_files, total_files)
+                for ov in overrides:
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise InterruptedError("Импорт сборки Millida прерван.")
+                    raw_b64 = str(ov.get("data") or "")
+                    if not raw_b64:
+                        continue
+                    data_bytes = base64.b64decode(raw_b64)
+                    exp_ov = str(ov.get("sha1") or "").strip().lower()
+                    if exp_ov and hashlib.sha1(data_bytes).hexdigest().lower() != exp_ov:
+                        continue
+                    out_ov = _safe_target(ov["path"])
+                    out_ov.parent.mkdir(parents=True, exist_ok=True)
+                    out_ov.write_bytes(data_bytes)
+                    overrides_written += 1
+
+            # Try custom author JARs (require Millida auth if private)
+            installed_jars = 0
+            skipped_jars: list[str] = []
+            tok = (token or "").strip()
+            jar_headers = {"User-Agent": "NovaPrismLauncher/1.1", "Accept": "application/json"}
+            if tok:
+                jar_headers["Authorization"] = f"Bearer {tok}"
+            for jar in custom_jars:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise InterruptedError("Импорт сборки Millida прерван.")
+                j_name = Path(str(jar.get("path", ""))).name
+                sha512 = str(jar.get("sha512") or "").strip().lower()
+                exp_sha1 = str(jar.get("sha1") or "").strip().lower()
+                if not sha512:
+                    skipped_jars.append(j_name)
+                    continue
+                try:
+                    jr = _worker_sess().get(
+                        f"{MILLIDA_API_V2}/launcher/packs/{code}/jars/{sha512}",
+                        headers=jar_headers,
+                        timeout=15,
+                    )
+                    if jr.status_code != 200:
+                        skipped_jars.append(j_name)
+                        continue
+                    jurl = str((jr.json() or {}).get("url") or "").strip()
+                    jp = urlparse(jurl)
+                    if jp.scheme != "https" or not (jp.hostname or "").lower().endswith("millida.net"):
+                        skipped_jars.append(j_name)
+                        continue
+                    dest_j = _safe_target(jar["path"])
+                    dest_j.parent.mkdir(parents=True, exist_ok=True)
+                    tmp_j = dest_j.with_suffix(dest_j.suffix + ".part")
+                    with _worker_sess().get(jurl, stream=True, timeout=30) as dr:
+                        dr.raise_for_status()
+                        h1 = hashlib.sha1()
+                        h512 = hashlib.sha512()
+                        with tmp_j.open("wb") as jf:
+                            for chunk in dr.iter_content(chunk_size=262144):
+                                if chunk:
+                                    jf.write(chunk)
+                                    h1.update(chunk)
+                                    h512.update(chunk)
+                    if h512.hexdigest().lower() != sha512 or (exp_sha1 and h1.hexdigest().lower() != exp_sha1):
+                        tmp_j.unlink(missing_ok=True)
+                        skipped_jars.append(j_name)
+                        continue
+                    tmp_j.replace(dest_j)
+                    installed_jars += 1
+                except InterruptedError:
+                    raise
+                except Exception:
+                    skipped_jars.append(j_name)
+
+            # Save mod metadata database cleanly in one atomic write
+            if downloaded_mods:
+                with self._get_db_lock(str(inst_dir)):
+                    db = self._load_mods_db(inst_dir)
+                    for fname, rec in downloaded_mods:
+                        db["mods"][fname] = rec
+                    self._save_mods_db(inst_dir, db)
+
+            return {
+                "instance": self.get_instance(instance["id"]),
+                "code": code,
+                "installed_files": len(files_all),
+                "overrides_written": overrides_written,
+                "installed_jars": installed_jars,
+                "skipped_jars": skipped_jars,
+            }
+        except InterruptedError:
+            try:
+                self.delete_instance(instance["id"])
+            except Exception:
+                pass
+            raise
+
+    def _millida_data_dir(self) -> Path | None:
+        appdata = os.environ.get("APPDATA", "")
+        if not appdata:
+            return None
+        p = Path(appdata) / "net.millida.launcher"
+        return p if p.is_dir() else None
+
+    def detect_millida_instances(self) -> list[dict[str, Any]]:
+        """Scan %APPDATA%/net.millida.launcher (read-only) to offer one-click local import."""
+        mdir = self._millida_data_dir()
+        if not mdir:
+            return []
+        prof_file = mdir / "profiles.json"
+        if not prof_file.is_file():
+            return []
+        root_txt = mdir / "game-root.txt"
+        game_root = mdir / "minecraft"
+        if root_txt.is_file():
+            custom = root_txt.read_text(encoding="utf-8", errors="ignore").strip()
+            if custom:
+                game_root = Path(custom)
+        profiles_dir = game_root / "profiles"
+        if not profiles_dir.is_dir():
+            return []
+
+        raw = load_json(prof_file, [])
+        if not isinstance(raw, list):
+            return []
+        found: list[dict[str, Any]] = []
+        for p in raw:
+            if not isinstance(p, dict):
+                continue
+            pname = str(p.get("name") or "").strip()
+            if not pname:
+                continue
+            mc_dir = profiles_dir / pname
+            if not mc_dir.is_dir():
+                continue
+            loader = str(p.get("loader") or ("fabric" if p.get("fabric") else "vanilla")).strip().lower()
+            if loader not in ("vanilla", "fabric", "forge", "neoforge", "quilt"):
+                loader = "vanilla"
+            mc_ver = str(p.get("version") or "1.21.1").strip()
+            lver = str(p.get("loaderVersion") or p.get("loader_version") or "").strip()
+            enabled, disabled = _count_mods(mc_dir)
+            found.append(
+                {
+                    "name": pname,
+                    "mc_version": mc_ver,
+                    "loader": loader,
+                    "loader_version": lver,
+                    "mods_count": enabled + disabled,
+                    "path": str(mc_dir),
+                }
+            )
+        return found
+
+    def import_millida_instance(self, profile_name: str) -> dict[str, Any]:
+        """Safely copy a local Millida Launcher instance into NovaPrism."""
+        matches = [x for x in self.detect_millida_instances() if x["name"] == profile_name]
+        if not matches:
+            raise ValueError("Локальная сборка Millida Launcher не найдена.")
+        info = matches[0]
+        src_mc = Path(info["path"])
+        new_inst = self.create_instance(
+            name=info["name"],
+            mc_version=info["mc_version"],
+            loader=info["loader"],
+            loader_version=info["loader_version"],
+            cover="cyan",
+            icon="pack",
+            notes="Импортировано из Millida Launcher",
+        )
+        dst_mc = self.get_mc_dir(new_inst["id"])
+        for sub in ("mods", "config", "resourcepacks", "shaderpacks", "saves", "options.txt", "servers.dat"):
+            s = src_mc / sub
+            d = dst_mc / sub
+            if s.is_dir():
+                shutil.copytree(s, d, dirs_exist_ok=True)
+            elif s.is_file():
+                shutil.copy2(s, d)
         return self.get_instance(new_inst["id"])
 
     def export_mrpack(self, instance_id: str, dest_path: str) -> str:
