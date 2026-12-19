@@ -2802,7 +2802,7 @@ async function initApp() {
 
   // Load initial state from Python while splash runs on 60fps SVG layer only
   const boot = await api().get_initial_state();
-  state.appVersion = boot.app_version || "1.0.1";
+  state.appVersion = boot.app_version || "1.2.0";
   state.systemRamMb = boot.system_ram_mb || 16384;
   state.systemLanguage = boot.system_language || boot.effective_language || "ru";
   renderTopUpdateButton();
@@ -4103,7 +4103,7 @@ function renderTopUpdateButton() {
   if (!btn || !lbl) return;
 
   btn.classList.remove("checking", "up-to-date", "available", "downloading");
-  const ver = `v${state.appVersion || "1.0.1"}`;
+  const ver = `v${state.appVersion || "1.2.0"}`;
   const en = _isEn();
 
   if (state.updateDownloading) {
@@ -4137,7 +4137,7 @@ function renderTopUpdateButton() {
 function renderUpdateModalContent() {
   const en = _isEn();
   const info = state.updateInfo;
-  const curVer = `v${state.appVersion || "1.0.1"}`;
+  const curVer = `v${state.appVersion || "1.2.0"}`;
   document.getElementById("upd-cur-ver").textContent = curVer;
 
   const newEl = document.getElementById("upd-new-ver");

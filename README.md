@@ -7,7 +7,7 @@
   </p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-1.1.6-38bdf8?style=for-the-badge" alt="Version 1.1.6" />
+    <img src="https://img.shields.io/badge/version-1.2.0-38bdf8?style=for-the-badge" alt="Version 1.2.0" />
     <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-6ee7b7?style=for-the-badge&logo=windows" alt="Windows x64" />
     <img src="https://img.shields.io/badge/i18n-RU%20%7C%20EN-38bdf8?style=for-the-badge" alt="RU / EN" />
     <img src="https://img.shields.io/badge/license-MIT-93a3bc?style=for-the-badge" alt="MIT License" />
@@ -22,7 +22,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/screenshots/launcher_home.png" alt="NovaPrism Launcher" width="95%" />
+  <img src="docs/screenshots/launcher_center.png" alt="NovaPrism 1.2.0 · Центр управления / Control Center" width="95%" />
 </p>
 
 ---
@@ -30,6 +30,13 @@
 ## Русский
 
 **NovaPrism Launcher** — лаунчер Minecraft для Windows x64 (`pywebview` + `minecraft-launcher-lib`) от **Levas_Ananas**.
+
+### Новое в 1.2.0
+
+- **Центр управления** показывает время в игре за неделю, состояние модов и различия между сборками. В разделе «Миры» можно скопировать мир в другую сборку или вернуть его из корзины.
+- **Ctrl + K** открывает поиск по сборкам, модам, мирам, серверам и настройкам. Здесь же доступны галерея, экспорт карточки в PNG и списка модов в Markdown, импорт и QR-коды для прямых ссылок Modrinth.
+- **Снимки и восстановление** позволяют сравнить список модов с сохранённым состоянием. Включи автоснимки через Ctrl + K, чтобы хранить до трёх автоматических точек на сборку. Миры сохраняются отдельно.
+- **Производительность и запуски** показывают график памяти процесса Java и историю сессий. Разница пиков между запусками с одним изменённым модом помогает выбрать, что проверить дальше.
 
 ### Основные возможности
 
@@ -59,6 +66,13 @@
 
 **NovaPrism Launcher** is a Minecraft launcher for Windows x64 (`pywebview` + `minecraft-launcher-lib`) by **Levas_Ananas**.
 
+### New in 1.2.0
+
+- **Control Center** brings weekly playtime, mod diagnostics, instance comparison, world transfer and a world recycle bin together.
+- **Ctrl + K** searches instances, mods, worlds, servers and settings. Open the screenshot gallery, export a PNG card or Markdown mod list, or share a direct Modrinth pack link as a QR code.
+- **Snapshots and restore** compares the current mod list with a saved state. Enable automatic snapshots to keep up to three per instance. Back up worlds separately.
+- **Performance and launches** shows Java memory usage and session history. Compare peak memory across runs with one mod changed to guide further testing.
+
 ### Key Features
 
 - **Instances & Loaders** — Vanilla, Fabric, Forge, NeoForge, and Quilt. Switch Minecraft version and loader version in instance settings. Import `.mrpack` archives and Prism Launcher instances (with automatic metadata, icon, and project link resolution).
@@ -78,6 +92,10 @@
 
 <div align="center">
   <table>
+    <tr>
+      <td width="50%" align="center"><img src="docs/screenshots/launcher_search.png" alt="Ctrl + K" /><br/><sub><b>Поиск и инструменты / Search and tools</b></sub></td>
+      <td width="50%" align="center"><img src="docs/screenshots/launcher_home.png" alt="Instances" /><br/><sub><b>Сборки / Instances</b></sub></td>
+    </tr>
     <tr>
       <td width="50%" align="center">
         <img src="docs/screenshots/launcher_mod_config.png" alt="Visual Mod Config Editor" /><br/>

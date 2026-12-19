@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 APP_NAME = "NovaPrism Launcher"
-APP_VERSION = "1.1.6"
+APP_VERSION = "1.2.0"
 APP_AUTHOR = "Levas_Ananas"
 
 if getattr(sys, "frozen", False):

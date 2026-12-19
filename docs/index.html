@@ -399,6 +399,18 @@
       .cards-grid, .download-grid { grid-template-columns: 1fr; }
       .hero { padding-top: 48px; }
     }
+    .card.new { background:linear-gradient(135deg,rgba(56,189,248,.09),transparent 75%),var(--surface); }
+    .card.new h3 { color:#6ee7b7; }
+    .version-link { color:#6ee7b7; text-decoration:none; }
+    .version-link:hover { text-decoration:underline; }
+    .gallery-tabs .tab-btn:focus-visible { outline:2px solid #6ee7b7; }
+    @media(max-width:540px) {
+      .nav-actions a { display:none; }
+      .nav-actions { gap:6px; }
+      .hero h1 { font-size:clamp(2rem,9.8vw,3.4rem) }
+      .footer-inner a { overflow-wrap:anywhere; }
+      .download-grid > * { min-width:0; overflow-wrap:anywhere; }
+    }
   </style>
 </head>
 <body>
@@ -425,7 +437,7 @@
           </defs>
         </svg>
         <span>NovaPrism</span>
-        <span class="brand-badge">v1.1.4</span>
+        <span class="brand-badge">v1.2.0</span>
       </a>
 
       <nav class="nav-links">
@@ -449,15 +461,24 @@
         Isolated instances, Modrinth &amp; CurseForge catalog, Prism Launcher import with full mod metadata, default game options presets, and direct GitHub updates.
       </p>
       <div class="hero-cta">
-        <a class="btn-primary" href="#download" data-i18n="cta_download">Download v1.1.4</a>
+        <a class="btn-primary" href="#download" data-i18n="cta_download">Download v1.2.0</a>
         <a class="btn-ghost" href="https://github.com/Leshanchiks/NovaPrism-Launcher" target="_blank" rel="noopener" data-i18n="cta_source">GitHub</a>
       </div>
       <div class="hero-frame">
-        <img src="screenshots/launcher_home.png" alt="NovaPrism Launcher main screen" />
+        <img src="screenshots/launcher_center.png" alt="NovaPrism 1.2.0 · Control Center" />
       </div>
     </section>
 
     <section id="features">
+      <div class="section-head">
+        <div><h2 data-i18n="new_title">New in 1.2.0</h2></div>
+        <a class="version-link" href="https://github.com/Leshanchiks/NovaPrism-Launcher/releases/tag/v1.2.0" data-i18n="new_link">Release notes →</a>
+      </div>
+      <div class="cards-grid" style="margin-bottom:48px">
+        <article class="card new"><h3 data-i18n="center_title">Control Center</h3><p data-i18n="center_txt"></p></article>
+        <article class="card new"><h3 data-i18n="search_title">Ctrl + K</h3><p data-i18n="search_txt"></p></article>
+        <article class="card new"><h3 data-i18n="snap_title">Snapshots</h3><p data-i18n="snap_txt"></p></article>
+      </div>
       <div class="section-head">
         <div>
           <h2 data-i18n="feat_title">Features</h2>
@@ -502,7 +523,9 @@
       </div>
 
       <div class="gallery-tabs">
-        <button class="tab-btn active" data-shot="screenshots/launcher_home.png" data-cap-en="Instances list and quick launch." data-cap-ru="Список сборок и быстрый запуск." data-i18n="tab_home">Instances</button>
+        <button class="tab-btn active" data-shot="screenshots/launcher_center.png" data-cap-en="Weekly activity and session history." data-cap-ru="Активность за неделю и история сессий." data-i18n="tab_center">Control Center</button>
+        <button class="tab-btn" data-shot="screenshots/launcher_search.png" data-cap-en="Quick search and tools." data-cap-ru="Быстрый поиск и инструменты.">Ctrl + K</button>
+        <button class="tab-btn" data-shot="screenshots/launcher_home.png" data-cap-en="Instances list and quick launch." data-cap-ru="Список сборок и быстрый запуск." data-i18n="tab_home">Instances</button>
         <button class="tab-btn" data-shot="screenshots/launcher_mods.png" data-cap-en="Modrinth & CurseForge catalog with version and loader filters." data-cap-ru="Каталог Modrinth и CurseForge с фильтрами по версии и загрузчику." data-i18n="tab_mods">Mods &amp; Packs</button>
         <button class="tab-btn" data-shot="screenshots/launcher_mod_config.png" data-cap-en="Visual mod config editor with sliders, switches, biome pickers, and Russian auto-translation." data-cap-ru="Визуальный редактор конфигов модов с ползунками, переключателями и автопереводом параметров." data-i18n="tab_modcfg">Mod Configs</button>
         <button class="tab-btn" data-shot="screenshots/launcher_presets.png" data-cap-en="Modpack presets with compatibility resolution." data-cap-ru="Пресеты модов с подбором совместимых версий." data-i18n="tab_presets">Presets</button>
@@ -511,10 +534,10 @@
       </div>
 
       <div class="gallery-stage">
-        <img id="gallery-img" src="screenshots/launcher_home.png" alt="NovaPrism screenshot" />
+        <img id="gallery-img" src="screenshots/launcher_center.png" alt="NovaPrism screenshot" />
         <div class="gallery-caption">
           <span id="gallery-caption">Instances list and quick launch.</span>
-          <span>NovaPrism v1.1.4 · Edge WebView2</span>
+          <span>NovaPrism v1.2.0 · Edge WebView2</span>
         </div>
       </div>
     </section>
@@ -532,7 +555,7 @@
           <div>
             <span class="dl-tag" data-i18n="dl_rec">Recommended</span>
             <h3>NovaPrismSetup.exe</h3>
-            <p style="color:var(--muted); margin:6px 0 0;" data-i18n="dl_setup_desc">Windows installer (~30.5 MB) with Standard/Portable mode selection, shortcuts, in-place upgrade, and uninstaller.</p>
+            <p style="color:var(--muted); margin:6px 0 0;" data-i18n="dl_setup_desc">Windows installer (~34.5 MB) with Standard/Portable mode selection, shortcuts, in-place upgrade, and uninstaller.</p>
             <ul class="dl-meta">
               <li data-i18n="dl_setup_1">• Preserves data/ and instances during updates</li>
               <li data-i18n="dl_setup_2">• Supports Russian and English</li>
@@ -545,7 +568,7 @@
           <div>
             <span class="dl-tag" data-i18n="dl_port">Standalone</span>
             <h3>NovaPrism.exe</h3>
-            <p style="color:var(--muted); margin:6px 0 0;" data-i18n="dl_exe_desc">Single-file binary (~19.3 MB). Place in any folder (optional portable.flag) and run directly.</p>
+            <p style="color:var(--muted); margin:6px 0 0;" data-i18n="dl_exe_desc">Single-file binary (~21.7 MB). Place in any folder (optional portable.flag) and run directly.</p>
             <ul class="dl-meta">
               <li data-i18n="dl_exe_1">• No installation required</li>
               <li data-i18n="dl_exe_2">• Supports portable.flag next to executable</li>
@@ -567,13 +590,23 @@
   <script>
     const DICT = {
       en: {
+        new_title: "New in 1.2.0",
+        new_link: "Release notes →",
+        center_title: "Control Center",
+        center_txt: "See weekly playtime, compare mod lists, and move worlds between instances. Track Java memory usage across sessions.",
+        search_title: "Ctrl + K · Quick search",
+        search_txt: "Find a world, mod or setting. Open the gallery, export a mod list or create a QR code for a Modrinth pack link.",
+        snap_title: "Automatic snapshots",
+        snap_txt: "Keep up to three restore points per instance before mod changes. Compare files before rolling back. Worlds have separate ZIP backups.",
+        tab_center: "Control Center",
+
         nav_features: "Features",
         nav_showcase: "Screenshots",
         nav_download: "Download",
         hero_pill: "Windows x64 · Edge WebView2 · RU / EN",
         hero_title: '<span class="grad-text">NovaPrism</span> Minecraft Launcher',
-        hero_sub: "Isolated instances, Modrinth & CurseForge catalog, Prism import with full mod metadata, default game options presets, and direct GitHub updates.",
-        cta_download: "Download v1.1.4",
+        hero_sub: "Build and launch your Minecraft instances, manage mods from Modrinth and CurseForge, and keep worlds and snapshots close at hand.",
+        cta_download: "Download v1.2.0",
         cta_source: "GitHub",
         feat_title: "Features",
         feat_sub: "Core launcher tools for managing instances, mods, and game configuration.",
@@ -600,24 +633,34 @@
         dl_title: "Download for Windows",
         dl_sub: "Windows 10 / 11 (x64), requires Edge WebView2 runtime.",
         dl_rec: "Recommended",
-        dl_setup_desc: "Windows installer (~30.5 MB) with Standard/Portable mode selection, shortcuts, in-place upgrade, and uninstaller.",
+        dl_setup_desc: "Windows installer (~34.5 MB) with Standard/Portable mode selection, shortcuts, in-place upgrade, and uninstaller.",
         dl_setup_1: "• Preserves data/ and instances during updates",
         dl_setup_2: "• Supports Russian and English",
         btn_get_setup: "Download Setup (.exe)",
         dl_port: "Standalone",
-        dl_exe_desc: "Single-file binary (~19.3 MB). Place in any folder (optional portable.flag) and run directly.",
+        dl_exe_desc: "Single-file binary (~21.7 MB). Place in any folder (optional portable.flag) and run directly.",
         dl_exe_1: "• No installation required",
         dl_exe_2: "• Supports portable.flag next to executable",
         btn_get_exe: "Download NovaPrism.exe",
       },
       ru: {
+        new_title: "Новое в 1.2.0",
+        new_link: "Все изменения →",
+        center_title: "Центр управления",
+        center_txt: "Следи за временем в игре и памятью Java, сравнивай моды двух сборок и переноси миры между ними.",
+        search_title: "Ctrl + K · Быстрый поиск",
+        search_txt: "Найди мир, мод или настройку. Открой галерею, сохрани список модов или создай QR-код для ссылки на сборку Modrinth.",
+        snap_title: "Автоматические снимки",
+        snap_txt: "Храни до трёх автоснимков сборки перед изменением модов. Сравни файлы перед откатом. Для миров есть отдельные ZIP-копии.",
+        tab_center: "Центр управления",
+
         nav_features: "Возможности",
         nav_showcase: "Скриншоты",
         nav_download: "Скачать",
         hero_pill: "Windows x64 · Edge WebView2 · RU / EN",
         hero_title: '<span class="grad-text">NovaPrism</span> — лаунчер Minecraft',
-        hero_sub: "Изолированные сборки, каталог Modrinth и CurseForge, импорт из Prism с сохранением метаданных, глобальный пресет options.txt и автообновление с GitHub.",
-        cta_download: "Скачать v1.1.4",
+        hero_sub: "Создавай сборки Minecraft, устанавливай моды из Modrinth и CurseForge, управляй мирами и снимками сборок.",
+        cta_download: "Скачать v1.2.0",
         cta_source: "GitHub",
         feat_title: "Возможности",
         feat_sub: "Основные инструменты для работы со сборками, модами и параметрами игры.",
@@ -644,12 +687,12 @@
         dl_title: "Скачать для Windows",
         dl_sub: "Windows 10 / 11 (x64), требуется Microsoft Edge WebView2.",
         dl_rec: "Рекомендуется",
-        dl_setup_desc: "Установщик для Windows (~30.5 МБ): выбор Standard или Portable, ярлыки, обновление поверх текущей версии и удаление.",
+        dl_setup_desc: "Установщик для Windows (~34,5 МБ): выбор Standard или Portable, ярлыки, обновление поверх текущей версии и удаление.",
         dl_setup_1: "• Сохраняет папку data/ и сборки при обновлении",
         dl_setup_2: "• Поддержка русского и английского языков",
         btn_get_setup: "Скачать установщик (.exe)",
         dl_port: "Без установки",
-        dl_exe_desc: "Один исполняемый файл (~19.3 МБ). Запускается из любой папки (при необходимости с файлом portable.flag).",
+        dl_exe_desc: "Один исполняемый файл (~21,7 МБ). Запускается из любой папки (при необходимости с файлом portable.flag).",
         dl_exe_1: "• Не требует установки",
         dl_exe_2: "• Поддерживает portable.flag рядом с exe",
         btn_get_exe: "Скачать NovaPrism.exe",
