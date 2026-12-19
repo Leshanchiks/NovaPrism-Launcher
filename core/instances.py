@@ -14,6 +14,8 @@ import threading
 import time
 import tomllib
 import uuid
+import tempfile
+from . import center
 import zipfile
 from pathlib import Path
 from typing import Any, Callable
@@ -24,7 +26,7 @@ from PIL import Image
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-from .config import INSTANCES_DIR, SHARED_MC_DIR, ensure_dirs, get_effective_language, load_json, load_settings, save_json
+from .config import INSTANCES_DIR, ensure_dirs, get_effective_language, load_json, load_settings, save_json
 from .options_preset import apply_game_options_to_instance, parse_options_txt_to_preset
 
 INSTANCE_META_FILE = ".nova_instance.json"
@@ -796,7 +798,7 @@ class InstanceManager:
             raise ValueError("Неподдерживаемое расширение файла мода.")
 
         if dst.exists():
-            dst.unlink()
+            raise FileExistsError(dst.name)
         src.rename(dst)
         return self.list_installed_mods(instance_id)
 
@@ -969,6 +971,8 @@ class InstanceManager:
                         tls.session = sess
                     return sess
 
+                transfer = center.PackTransfer(load_settings(), cancel_event)
+
                 def _download_mr_entry(entry: dict[str, Any]) -> None:
                     if cancel_event is not None and cancel_event.is_set():
                         raise InterruptedError("Импорт модпака прерван.")
@@ -1007,6 +1011,7 @@ class InstanceManager:
                                             tmp.unlink(missing_ok=True)
                                             raise InterruptedError("Импорт модпака прерван.")
                                         if chunk:
+                                            transfer.account(len(chunk))
                                             df.write(chunk)
                                             if h_dl is not None:
                                                 h_dl.update(chunk)
@@ -1016,6 +1021,7 @@ class InstanceManager:
                             tmp.replace(out_path)
                             return
                         except InterruptedError:
+                            tmp.unlink(missing_ok=True)
                             raise
                         except Exception as exc:
                             tmp.unlink(missing_ok=True)
@@ -1025,7 +1031,7 @@ class InstanceManager:
 
                 if file_list:
                     done_cnt = 0
-                    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=transfer.workers) as pool:
                         futures = [pool.submit(_download_mr_entry, f) for f in file_list]
                         for fut in concurrent.futures.as_completed(futures):
                             fut.result()
@@ -1324,6 +1330,8 @@ class InstanceManager:
 
             downloaded_mods: list[tuple[str, dict[str, Any]]] = []
 
+            transfer = center.PackTransfer(load_settings(), cancel_event)
+
             def _download_entry(entry: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
                 if cancel_event is not None and cancel_event.is_set():
                     raise InterruptedError("Импорт сборки Millida прерван.")
@@ -1359,6 +1367,7 @@ class InstanceManager:
                                         tmp.unlink(missing_ok=True)
                                         raise InterruptedError("Импорт сборки Millida прерван.")
                                     if chunk:
+                                        transfer.account(len(chunk))
                                         df.write(chunk)
                                         h_dl.update(chunk)
                             actual_sha1 = h_dl.hexdigest().lower()
@@ -1367,6 +1376,7 @@ class InstanceManager:
                                 raise ValueError(f"SHA-1 mismatch for {out_path.name}")
                             tmp.replace(out_path)
                     except InterruptedError:
+                        tmp.unlink(missing_ok=True)
                         raise
                     except Exception:
                         tmp.unlink(missing_ok=True)
@@ -1395,7 +1405,7 @@ class InstanceManager:
 
             if files_all:
                 done_cnt = 0
-                with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=transfer.workers) as pool:
                     futures = [pool.submit(_download_entry, f) for f in files_all]
                     for fut in concurrent.futures.as_completed(futures):
                         fname, mod_rec = fut.result()
@@ -1684,7 +1694,7 @@ class InstanceManager:
     def list_instance_snapshots(self, instance_id: str) -> list[dict[str, Any]]:
         sdir = self._snapshots_dir(instance_id)
         items: list[dict[str, Any]] = []
-        for f in sorted(sdir.glob("*.zip"), key=lambda p: p.stat().st_mtime, reverse=True):
+        for f in sorted(sdir.glob("*.zip"), key=lambda p: p.stat().st_mtime_ns, reverse=True):
             stat = f.stat()
             manifest: dict[str, Any] = {}
             try:
@@ -1696,6 +1706,7 @@ class InstanceManager:
             items.append(
                 {
                     "filename": f.name,
+                    "automatic": manifest.get("automatic") is True,
                     "label": manifest.get("label") or f.stem,
                     "mc_version": manifest.get("mc_version", ""),
                     "loader": manifest.get("loader", ""),
@@ -1706,7 +1717,7 @@ class InstanceManager:
             )
         return items
 
-    def create_instance_snapshot(self, instance_id: str, label: str = "") -> dict[str, Any]:
+    def create_instance_snapshot(self, instance_id: str, label: str = "", *, automatic=False) -> dict[str, Any]:
         inst = self.get_instance(instance_id)
         inst_dir = Path(inst["path"])
         mc_dir = self.get_mc_dir(instance_id)
@@ -1715,12 +1726,13 @@ class InstanceManager:
         stamp = time.strftime("%Y%m%d-%H%M%S")
         clean_lbl = (label or "").strip() or f"{inst.get('loader', 'vanilla').upper()} {inst.get('mc_version', '')}".strip()
         slug_lbl = re.sub(r"[^a-zA-Z0-9а-яА-ЯёЁ_-]+", "-", clean_lbl).strip("-")[:32] or "snapshot"
-        snap_name = f"{stamp}_{slug_lbl}.zip"
+        snap_name = f"{stamp}_{slug_lbl}_{uuid.uuid4().hex[:8]}.zip"
         dest = sdir / snap_name
 
         mods_count = len(self.list_installed_mods(instance_id))
         manifest = {
             "label": clean_lbl,
+            "automatic": automatic,
             "created_at": int(time.time()),
             "mc_version": inst.get("mc_version", ""),
             "loader": inst.get("loader", "vanilla"),
@@ -1728,7 +1740,7 @@ class InstanceManager:
             "mods_count": mods_count,
         }
 
-        with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=5) as zf:
+        with center.archive(dest, compression=zipfile.ZIP_DEFLATED, compresslevel=5) as zf:
             zf.writestr("manifest.json", json.dumps(manifest, indent=2, ensure_ascii=False))
             mods_meta = inst_dir / MODS_META_FILE
             if mods_meta.is_file():
@@ -1760,46 +1772,21 @@ class InstanceManager:
         if sdir.resolve() not in snap_path.parents or not snap_path.is_file():
             raise FileNotFoundError("Файл снапшота не найден.")
 
-        manifest: dict[str, Any] = {}
-        with zipfile.ZipFile(snap_path, "r") as zf:
-            names = zf.namelist()
-            if "manifest.json" in names:
-                try:
-                    manifest = json.loads(zf.read("manifest.json").decode("utf-8", errors="ignore"))
-                except Exception:
-                    pass
-
+        with tempfile.TemporaryDirectory(dir=inst_dir) as tmp:
+            stage = Path(tmp)
+            with zipfile.ZipFile(snap_path) as z:
+                manifest = json.loads(z.read("manifest.json"))
+                if not manifest.get("mc_version"):
+                    raise ValueError("Нет версии Minecraft в снимке")
+                z.extractall(stage, [n for n in z.namelist() if n == MODS_META_FILE or n.startswith("mc/")])
+            root = stage/"mc"
             for folder in ("mods", "config", "defaultconfigs"):
-                d = mc_dir / folder
-                if d.exists():
-                    shutil.rmtree(d)
-                d.mkdir(parents=True, exist_ok=True)
-
-            mc_resolved = mc_dir.resolve()
-            for info in zf.infolist():
-                if info.is_dir():
-                    continue
-                if info.filename == MODS_META_FILE:
-                    with zf.open(info, "r") as src, open(inst_dir / MODS_META_FILE, "wb") as dst:
-                        shutil.copyfileobj(src, dst)
-                elif info.filename.startswith("mc/"):
-                    rel = info.filename[3:].lstrip("/")
-                    out_p = (mc_dir / rel).resolve()
-                    if mc_resolved not in out_p.parents:
-                        continue
-                    out_p.parent.mkdir(parents=True, exist_ok=True)
-                    with zf.open(info, "r") as src, open(out_p, "wb") as dst:
-                        shutil.copyfileobj(src, dst, length=131072)
-
-        if manifest.get("loader") or manifest.get("mc_version"):
-            self.update_instance(
-                instance_id,
-                {
-                    "mc_version": manifest.get("mc_version") or self.get_instance(instance_id).get("mc_version", ""),
-                    "loader": manifest.get("loader") or self.get_instance(instance_id).get("loader", "vanilla"),
-                    "loader_version": manifest.get("loader_version", ""),
-                },
-            )
+                (root/folder).mkdir(parents=True, exist_ok=True)
+            pairs = [(root/f, mc_dir/f) for f in ("mods","config","defaultconfigs","options.txt")]
+            pairs.append((stage/MODS_META_FILE, inst_dir/MODS_META_FILE))
+            with center.replace_set(pairs, inst_dir):
+                self.update_instance(instance_id, {k:manifest[k] for k in
+                    ("mc_version","loader","loader_version") if k in manifest})
         return self.get_instance(instance_id)
 
     def delete_instance_snapshot(self, instance_id: str, filename: str) -> list[dict[str, Any]]:

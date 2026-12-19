@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import hashlib
 import re
 import shutil
 import subprocess
@@ -43,12 +44,21 @@ def parse_version(raw: str) -> tuple[int, ...]:
 
 def is_newer_version(latest: str, current: str) -> bool:
     """Return True if latest semver tuple is strictly greater than current."""
-    a = parse_version(latest)
-    b = parse_version(current)
+    def parts(version):
+        base, _, suffix = str(version).split("+",1)[0].partition("-")
+        return parse_version(base), suffix.lower()
+    a, pre_a = parts(latest)
+    b, pre_b = parts(current)
     max_len = max(len(a), len(b))
     a_pad = a + (0,) * (max_len - len(a))
     b_pad = b + (0,) * (max_len - len(b))
-    return a_pad > b_pad
+    if a_pad != b_pad:
+        return a_pad > b_pad
+    if not pre_a or not pre_b:
+        return bool(pre_b and not pre_a)
+    def tokens(value):
+        return [(0,int(v)) if v.isdigit() else (1,v) for v in re.findall(r"[a-z]+|[0-9]+", value)]
+    return tokens(pre_a)>tokens(pre_b)
 
 
 def _pick_asset(assets: list[dict[str, Any]], name: str) -> dict[str, Any] | None:
@@ -59,6 +69,7 @@ def _pick_asset(assets: list[dict[str, Any]], name: str) -> dict[str, Any] | Non
                 "name": a.get("name"),
                 "url": a.get("browser_download_url"),
                 "size": int(a.get("size") or 0),
+                "digest": str(a.get("digest") or ""),
             }
     return None
 
@@ -67,16 +78,21 @@ def check_for_update(
     current_version: str = APP_VERSION,
     force: bool = False,
     timeout: float = 10.0,
+    channel: str = "stable",
+    tag: str = "",
 ) -> dict[str, Any]:
     """Check GitHub latest release for a newer version of NovaPrism Launcher."""
     global _cached_check, _cached_at
     now = time.monotonic()
-    if not force and _cached_check is not None and (now - _cached_at) < _CACHE_TTL:
-        if _cached_check.get("current_version") == current_version:
+    if not tag and not force and _cached_check is not None and (now - _cached_at) < _CACHE_TTL:
+        if _cached_check.get("current_version") == current_version and _cached_check.get("channel")==channel:
             return dict(_cached_check)
 
     try:
-        resp = requests.get(RELEASES_LATEST_API, headers=_REQUEST_HEADERS, timeout=timeout)
+        url = RELEASES_LATEST_API
+        if tag or channel=="preview":
+            url = url.rsplit("/",1)[0]
+        resp = requests.get(url, headers=_REQUEST_HEADERS, timeout=timeout)
         if resp.status_code == 404:
             return {
                 "ok": False,
@@ -88,6 +104,12 @@ def check_for_update(
             }
         resp.raise_for_status()
         data = resp.json()
+        if isinstance(data,list):
+            data = next((x for x in data if not x.get("draft") and (not tag or x["tag_name"]==tag)
+                         and any(_pick_asset(x.get("assets",[]),n) for n in ("NovaPrism.exe","NovaPrismSetup.exe"))),None)
+            if not data:
+                raise ValueError("Нет доступного релиза")
+        selected = bool(tag)
 
         tag = str(data.get("tag_name") or "").strip()
         latest_clean = tag.lstrip("vV") or current_version
@@ -102,6 +124,7 @@ def check_for_update(
             "latest_version": latest_clean,
             "tag_name": tag or f"v{latest_clean}",
             "update_available": bool(has_binary and is_newer_version(latest_clean, current_version)),
+            "channel":channel,
             "release_name": data.get("name") or f"NovaPrism {tag}",
             "notes": (data.get("body") or "").strip(),
             "html_url": data.get("html_url") or RELEASES_PAGE_URL,
@@ -111,6 +134,8 @@ def check_for_update(
             "is_frozen": bool(getattr(sys, "frozen", False)),
             "error": "",
         }
+        if selected:
+            return result
         _cached_check = dict(result)
         _cached_at = now
         return result
@@ -170,27 +195,32 @@ def download_and_apply_update(
     if on_progress:
         on_progress(2.0, "connecting", str(asset["name"]))
 
-    with requests.get(asset["url"], headers={"User-Agent": _REQUEST_HEADERS["User-Agent"]}, stream=True, timeout=60) as resp:
-        resp.raise_for_status()
-        total = int(resp.headers.get("Content-Length") or asset.get("size") or 0)
-        downloaded = 0
-        last_emit = 0.0
-        with tmp_path.open("wb") as fh:
-            for chunk in resp.iter_content(chunk_size=65536):
-                if not chunk:
-                    continue
-                fh.write(chunk)
-                downloaded += len(chunk)
-                now = time.monotonic()
-                if on_progress and (now - last_emit >= 0.08 or (total > 0 and downloaded >= total)):
-                    last_emit = now
-                    pct = min(96.0, 4.0 + (downloaded / total) * 92.0) if total > 0 else 50.0
-                    mb_done = downloaded / (1024 * 1024)
-                    mb_tot = total / (1024 * 1024) if total > 0 else 0.0
-                    detail = f"{mb_done:.1f} / {mb_tot:.1f} MB" if total > 0 else f"{mb_done:.1f} MB"
-                    on_progress(pct, "downloading", detail)
+    try:
+        with requests.get(asset["url"], headers={"User-Agent": _REQUEST_HEADERS["User-Agent"]}, stream=True, timeout=60) as resp:
+            resp.raise_for_status()
+            total = int(resp.headers.get("Content-Length") or asset.get("size") or 0)
+            downloaded = 0
+            last_emit = 0.0
+            with tmp_path.open("wb") as fh:
+                for chunk in resp.iter_content(chunk_size=65536):
+                    if not chunk:
+                        continue
+                    fh.write(chunk)
+                    downloaded += len(chunk)
+                    now = time.monotonic()
+                    if on_progress and (now - last_emit >= 0.08 or (total > 0 and downloaded >= total)):
+                        last_emit = now
+                        pct = min(96.0, 4.0 + (downloaded / total) * 92.0) if total > 0 else 50.0
+                        mb_done = downloaded / (1024 * 1024)
+                        mb_tot = total / (1024 * 1024) if total > 0 else 0.0
+                        detail = f"{mb_done:.1f} / {mb_tot:.1f} MB" if total > 0 else f"{mb_done:.1f} MB"
+                        on_progress(pct, "downloading", detail)
+    
+        verify_file(tmp_path,asset,total)
+        os.replace(tmp_path, dest_path)
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
-    os.replace(tmp_path, dest_path)
 
     if on_progress:
         on_progress(98.0, "applying", str(dest_path.name))
@@ -379,3 +409,27 @@ def force_update_from_main(
     if on_exit_request:
         on_exit_request()
     return {"started": True, "will_exit": True, "mode": "force_main", "path": str(target_root)}
+
+def verify_file(path, asset, total):
+    try:
+        size = path.stat().st_size
+        if not size or any(n and size!=n for n in (total, asset.get("size"))):
+            raise ValueError("Размер файла обновления не совпадает")
+        digest = asset.get("digest")
+        if digest:
+            with path.open("rb") as fh:
+                actual = "sha256:"+hashlib.file_digest(fh,"sha256").hexdigest()
+            if digest.lower()!=actual:
+                raise ValueError("SHA-256 не совпадает")
+    except Exception:
+        path.unlink(missing_ok=True)
+        raise
+
+
+def releases():
+    r = requests.get(RELEASES_LATEST_API.rsplit("/",1)[0],headers=_REQUEST_HEADERS,timeout=10)
+    r.raise_for_status()
+    return [dict(tag=x["tag_name"],notes=(x.get("body") or "")[:5000],
+                 preview=bool(x.get("prerelease")),older=is_newer_version(APP_VERSION,x["tag_name"]))
+            for x in r.json() if not x.get("draft") and
+            any(_pick_asset(x.get("assets",[]),n) for n in ("NovaPrism.exe","NovaPrismSetup.exe"))]

@@ -6,12 +6,13 @@ import ctypes
 import ctypes.wintypes as wt
 import json
 import os
-import re
 import shutil
 import sys
 import threading
 import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -60,7 +61,9 @@ from core.launcher import GameLauncher, LaunchCancelledError
 from core.mod_sources import ModRepository, get_youtube_embed_url
 from core.presets import PresetManager
 from core import mod_configs, updater as app_updater
-from core import world_tools
+from core import world_tools, center, library
+import tempfile
+from core.config import load_json
 
 UI_DIR = (_LIVE_PATCH_DIR / "ui") if (_LIVE_PATCH_DIR and (_LIVE_PATCH_DIR / "ui" / "index.html").is_file()) else (BUNDLE_DIR / "ui")
 UI_INDEX = UI_DIR / "index.html"
@@ -254,9 +257,14 @@ class NovaAPI:
         self._tray_keepalive: list[Any] = []
         self._last_launch_opts: dict[str, tuple[str, str]] = {}
         self._manual_stops: set[str] = set()
-        self._active_task_cancel: threading.Event | None = None
+        self._maintenance = set()
+        self._monitor = center.Monitor()
+        self._task_lock = threading.RLock()
+        self._tasks: dict[threading.Event, tuple[str, int, int]] = {}
+        self._log_lock = threading.Lock()
+        self._log_queue: deque[str] = deque(maxlen=1500)
+        self._log_worker_running = False
         self._launch_cancel_events: dict[str, threading.Event] = {}
-        self._launching_ids: set[str] = set()
 
     def attach_window(self, window: webview.Window) -> None:
         self._window = window
@@ -274,19 +282,62 @@ class NovaAPI:
         except Exception:
             pass
 
-    def _emit_progress(self, status: str, progress: int, max_val: int, cancellable: bool | None = None) -> None:
-        now = time.monotonic()
-        is_terminal = (not status and progress == 0 and max_val == 0) or (max_val > 0 and progress >= max_val)
-        if not is_terminal and now - self._last_progress_emit < 0.08:
-            return
-        self._last_progress_emit = now
-        can_cancel = (self._active_task_cancel is not None) if cancellable is None else bool(cancellable)
+    def _launching_snapshot(self) -> list[str]:
+        with self._task_lock:
+            return sorted(self._launch_cancel_events)
+
+    def _emit_progress(self, status: str, progress: int, max_val: int, *, force: bool = False) -> None:
+        # The newest cancellable task owns the single progress indicator.
+        with self._task_lock:
+            active = next(reversed(self._tasks), None)
+            if active is not None:
+                status, progress, max_val = self._tasks[active]
+                if active.is_set():
+                    status, progress, max_val = "Прерывание...", 0, 100
+            now = time.monotonic()
+            terminal = (not status and not max_val) or (max_val > 0 and progress >= max_val)
+            if not force and not terminal and now - self._last_progress_emit < 0.08:
+                return
+            self._last_progress_emit = now
+            can_cancel = active is not None and not active.is_set()
         self._eval(
             f"window.novaOnProgress({json.dumps(status)}, {int(progress)}, {int(max_val)}, {json.dumps(can_cancel)})"
         )
 
+    def _task_progress(self, event: threading.Event, status: str, progress: int, max_val: int) -> None:
+        with self._task_lock:
+            first = event not in self._tasks
+            self._tasks[event] = (status, progress, max_val)
+            if next(reversed(self._tasks)) is not event:
+                return
+        self._emit_progress(status, progress, max_val, force=first)
+
+    def _finish_task(self, event: threading.Event) -> None:
+        with self._task_lock:
+            visible = next(reversed(self._tasks), None) is event
+            self._tasks.pop(event, None)
+        if visible:
+            self._emit_progress("", 0, 0, force=True)
+
     def _emit_log(self, line: str) -> None:
-        self._eval(f"window.novaOnLog({json.dumps(line)})")
+        # Bound the backlog to the same history length as the console.
+        with self._log_lock:
+            self._log_queue.append(line)
+            if self._log_worker_running:
+                return
+            self._log_worker_running = True
+        threading.Thread(target=self._drain_logs, daemon=True).start()
+
+    def _drain_logs(self) -> None:
+        while True:
+            time.sleep(0.05)
+            with self._log_lock:
+                if not self._log_queue:
+                    self._log_worker_running = False
+                    return
+                lines = list(self._log_queue)
+                self._log_queue.clear()
+            self._eval(f"window.novaOnLogs({json.dumps(lines)})")
 
     def _emit_toast(self, msg: str, kind: str = "info") -> None:
         self._eval(f"window.novaOnToast({json.dumps(msg)}, {json.dumps(kind)})")
@@ -294,7 +345,7 @@ class NovaAPI:
     def _emit_instances_updated(self) -> None:
         instances = self._instance_mgr.list_instances()
         running = self._launcher.get_running_instances()
-        launching = sorted(self._launching_ids)
+        launching = self._launching_snapshot()
         self._eval(
             f"window.novaOnInstancesUpdated({json.dumps(instances)}, {json.dumps(running)}, {json.dumps(launching)})"
         )
@@ -405,7 +456,7 @@ class NovaAPI:
             "accounts": self._account_mgr.list_accounts(),
             "instances": self._instance_mgr.list_instances(),
             "running_instances": self._launcher.get_running_instances(),
-            "launching_instances": sorted(self._launching_ids),
+            "launching_instances": self._launching_snapshot(),
             "mc_versions": mc_versions,
             "categories": self._mod_repo.get_categories(),
             "presets": self._preset_mgr.list_presets(),
@@ -689,14 +740,70 @@ class NovaAPI:
         )
         if not res:
             return None
-        pack_path = res[0]
+        return self._import_pack(res[0])
+
+    def library_index(self):
+        return library.index(self._instance_mgr)
+
+    def library_status(self, instance_id):
+        return self._launcher.sessions.status(instance_id)
+
+    def library_performance(self, instance_id):
+        return self._launcher.sessions.report(instance_id)
+
+    def library_diff(self, instance_id, filename):
+        return library.compare(self._instance_mgr, instance_id, filename)
+
+    def library_qr(self, link):
+        return library.qr(link)
+
+    def library_export(self, instance_id, image=""):
+        import base64
+        if not self._window:
+            return False
+        ext = ".png" if image else ".md"
+        path = self._window.create_file_dialog(webview.SAVE_DIALOG, save_filename="NovaPrism"+ext,
+                                                file_types=("NovaPrism (*"+ext+")",))
+        if not path:
+            return False
+        dest = Path(path[0] if isinstance(path,(list,tuple)) else path)
+        if dest.suffix.lower()!=ext:
+            dest=Path(str(dest)+ext)
+        if image:
+            data=base64.b64decode(image.removeprefix("data:image/png;base64,"),validate=True)
+        else:
+            data=library.markdown(self._instance_mgr,instance_id).encode()
+        dest.write_bytes(data)
+        return True
+
+    def library_screenshots(self, instance_id):
+        return world_tools.list_screenshots(self._instance_mgr.get_mc_dir(instance_id),limit=None)
+
+    def library_background(self, instance_id, filename):
+        root = self._instance_mgr.get_mc_dir(instance_id)
+        src = center.child(root/"screenshots",filename)
+        if src.suffix.lower() not in (".png",".jpg",".jpeg",".webp"):
+            raise ValueError(filename)
+        dest = DATA_DIR/("wallpaper"+src.suffix.lower())
+        with tempfile.TemporaryDirectory(dir=DATA_DIR) as tmp:
+            stage = Path(tmp)/"image"
+            shutil.copy2(src,stage)
+            stage.replace(dest)
+        return save_settings({"bg_mode":"image","bg_media_url":dest.as_uri()+"?v="+str(time.time_ns())})
+
+    def import_pack_link(self, link):
+        with tempfile.TemporaryDirectory() as tmp:
+            return self._import_pack(str(Path(tmp)/"download.mrpack"), link)
+
+    def _import_pack(self, pack_path, link=None):
         cancel_ev = threading.Event()
-        self._active_task_cancel = cancel_ev
-        self._emit_progress("Импорт .mrpack...", 20, 100, cancellable=True)
+        self._task_progress(cancel_ev, "Импорт .mrpack...", 20, 100)
         try:
+            if link:
+                library.download(link, Path(pack_path), cancel_ev, partial(self._task_progress,cancel_ev))
             inst = self._instance_mgr.import_mrpack(
                 pack_path,
-                progress_cb=lambda s, p, m: self._emit_progress(s or "Установка модпака...", p, m, cancellable=True),
+                progress_cb=lambda s, p, m: self._task_progress(cancel_ev, s or "Установка модпака...", p, m),
                 cancel_event=cancel_ev,
             )
             self._emit_instances_updated()
@@ -706,9 +813,7 @@ class NovaAPI:
             self._emit_instances_updated()
             return None
         finally:
-            if self._active_task_cancel is cancel_ev:
-                self._active_task_cancel = None
-            self._emit_progress("", 0, 0, cancellable=False)
+            self._finish_task(cancel_ev)
 
     # ---- Millida Pack & Instance Importer ----
 
@@ -722,15 +827,14 @@ class NovaAPI:
         token: str = "",
     ) -> dict[str, Any]:
         cancel_ev = threading.Event()
-        self._active_task_cancel = cancel_ev
-        self._emit_progress("Подключение к Millida...", 5, 100, cancellable=True)
+        self._task_progress(cancel_ev, "Подключение к Millida...", 5, 100)
         try:
             res = self._instance_mgr.install_millida_pack(
                 code_or_url=code_or_url,
                 custom_name=custom_name,
                 token=token,
                 loader_version_resolver=lambda ld, mc: (self._launcher.get_loader_versions(ld, mc) or [""])[0],
-                progress_cb=lambda s, p, m: self._emit_progress(s or "Установка сборки Millida...", p, m, cancellable=True),
+                progress_cb=lambda s, p, m: self._task_progress(cancel_ev, s or "Установка сборки Millida...", p, m),
                 cancel_event=cancel_ev,
             )
             inst = res.get("instance") or {}
@@ -747,9 +851,7 @@ class NovaAPI:
             self._emit_instances_updated()
             return {"cancelled": True}
         finally:
-            if self._active_task_cancel is cancel_ev:
-                self._active_task_cancel = None
-            self._emit_progress("", 0, 0, cancellable=False)
+            self._finish_task(cancel_ev)
 
     def detect_millida_instances(self) -> list[dict[str, Any]]:
         return self._instance_mgr.detect_millida_instances()
@@ -772,9 +874,11 @@ class NovaAPI:
         return self._mod_repo.enrich_instance_mods(instance_id, force=force)
 
     def toggle_mod(self, instance_id: str, filename: str) -> list[dict[str, Any]]:
+        library.checkpoint(self._instance_mgr, instance_id, "Переключение" + " · " + filename)
         return self._instance_mgr.toggle_mod(instance_id, filename)
 
     def delete_mod(self, instance_id: str, filename: str) -> list[dict[str, Any]]:
+        library.checkpoint(self._instance_mgr, instance_id, "Удаление" + " · " + filename)
         mods = self._instance_mgr.delete_mod(instance_id, filename)
         self._emit_instances_updated()
         return mods
@@ -786,6 +890,7 @@ class NovaAPI:
 
     def uninstall_catalog_item(self, instance_id: str, project_type: str, filename: str) -> list[dict[str, Any]]:
         if project_type == "mod":
+            library.checkpoint(self._instance_mgr, instance_id, "Удаление" + " · " + filename)
             self._instance_mgr.delete_mod(instance_id, filename)
         elif project_type in ("resourcepack", "shader"):
             mc_dir = self._instance_mgr.get_mc_dir(instance_id)
@@ -838,9 +943,10 @@ class NovaAPI:
         project_type: str = "mod",
     ) -> dict[str, Any]:
         cancel_ev = threading.Event()
-        self._active_task_cancel = cancel_ev
-        self._emit_progress("Установка контента...", 30, 100, cancellable=True)
+        self._task_progress(cancel_ev, "Установка контента...", 30, 100)
         try:
+            if project_type=="mod":
+                library.checkpoint(self._instance_mgr, instance_id, "Установка · "+project_id)
             res = self._mod_repo.install_content(
                 instance_id=instance_id,
                 source=source,
@@ -848,7 +954,7 @@ class NovaAPI:
                 version_id=version_id,
                 project_type=project_type,
                 install_deps=True,
-                progress_cb=lambda msg: self._emit_progress(msg, 65, 100, cancellable=True),
+                progress_cb=lambda msg: self._task_progress(cancel_ev, msg, 65, 100),
                 cancel_event=cancel_ev,
             )
             self._emit_instances_updated()
@@ -857,9 +963,7 @@ class NovaAPI:
             self._emit_instances_updated()
             return {"cancelled": True}
         finally:
-            if self._active_task_cancel is cancel_ev:
-                self._active_task_cancel = None
-            self._emit_progress("", 0, 0, cancellable=False)
+            self._finish_task(cancel_ev)
 
     def check_mod_updates(self, instance_id: str) -> dict[str, Any]:
         return self._mod_repo.check_updates(instance_id)
@@ -885,16 +989,16 @@ class NovaAPI:
         version_id: str,
     ) -> dict[str, Any]:
         cancel_ev = threading.Event()
-        self._active_task_cancel = cancel_ev
-        self._emit_progress("Смена версии мода...", 30, 100, cancellable=True)
+        self._task_progress(cancel_ev, "Смена версии мода...", 30, 100)
         try:
+            library.checkpoint(self._instance_mgr, instance_id, "Смена версии" + " · " + filename)
             res = self._mod_repo.switch_installed_mod_version(
                 instance_id=instance_id,
                 old_filename=filename,
                 source=source,
                 project_id=project_id,
                 version_id=version_id,
-                progress_cb=lambda msg: self._emit_progress(msg, 65, 100, cancellable=True),
+                progress_cb=lambda msg: self._task_progress(cancel_ev, msg, 65, 100),
                 cancel_event=cancel_ev,
             )
             self._emit_instances_updated()
@@ -903,9 +1007,7 @@ class NovaAPI:
             self._emit_instances_updated()
             return {"cancelled": True}
         finally:
-            if self._active_task_cancel is cancel_ev:
-                self._active_task_cancel = None
-            self._emit_progress("", 0, 0, cancellable=False)
+            self._finish_task(cancel_ev)
 
     def apply_mod_updates(self, instance_id: str) -> dict[str, Any]:
         self._emit_progress("Обновление модов...", 20, 100)
@@ -922,6 +1024,7 @@ class NovaAPI:
                             world_tools.create_world_backup(mc_dir, inst_dir, w["folder"])
                         except Exception:
                             pass
+            library.checkpoint(self._instance_mgr, instance_id, "Обновление")
             return self._mod_repo.apply_updates(
                 instance_id,
                 progress_cb=lambda msg: self._emit_progress(msg, 65, 100),
@@ -958,8 +1061,7 @@ class NovaAPI:
         disable_unmatched: bool = True,
     ) -> dict[str, Any]:
         cancel_ev = threading.Event()
-        self._active_task_cancel = cancel_ev
-        self._emit_progress(f"Перенос на {target_loader}...", 15, 100, cancellable=True)
+        self._task_progress(cancel_ev, f"Перенос на {target_loader}...", 15, 100)
         try:
             inst = self._instance_mgr.get_instance(instance_id)
             mc = (target_mc_version or inst.get("mc_version") or "").strip()
@@ -987,8 +1089,8 @@ class NovaAPI:
                 selected_items=selected_items,
                 all_items=all_items,
                 disable_unmatched=disable_unmatched,
-                progress_cb=lambda msg, cur, tot: self._emit_progress(
-                    msg, max(15, int((cur / max(1, tot)) * 95)), 100, cancellable=True
+                progress_cb=lambda msg, cur, tot: self._task_progress(
+                    cancel_ev, msg, max(15, int((cur / max(1, tot)) * 95)), 100
                 ),
                 cancel_event=cancel_ev,
             )
@@ -999,9 +1101,7 @@ class NovaAPI:
             self._emit_instances_updated()
             return {"cancelled": True}
         finally:
-            if self._active_task_cancel is cancel_ev:
-                self._active_task_cancel = None
-            self._emit_progress("", 0, 0, cancellable=False)
+            self._finish_task(cancel_ev)
 
     def find_mod_configs(
         self,
@@ -1051,6 +1151,62 @@ class NovaAPI:
 
     # ---- Worlds, Backups, Servers, Screenshots & Packs ----
 
+    def center_theme(self, importing):
+        if not self._window:
+            return None
+        options = {} if importing else {"save_filename": "NovaTheme.json"}
+        path = self._window.create_file_dialog(webview.OPEN_DIALOG if importing else webview.SAVE_DIALOG,
+            file_types=("Nova Theme (*.json)",), **options)
+        if not path:
+            return None
+        path = Path(path[0] if isinstance(path, (list,tuple)) else path)
+        if importing:
+            theme = center.theme(load_json(path, {}))
+            if not theme:
+                raise ValueError("Нет параметров темы")
+            return self.save_settings(theme)
+        center.save_json(path if path.suffix.lower()==".json" else Path(str(path)+".json"), center.theme(load_settings()))
+        return True
+
+    def center_monitor(self):
+        return self._monitor.sample()
+
+    def center_check_jars(self, instance_id):
+        return center.check_jars(self._instance_mgr.get_mc_dir(instance_id))
+
+    def center_history(self):
+        rows = load_json(DATA_DIR / "sessions.json", [])
+        return rows if isinstance(rows, list) else []
+
+    def center_action(self, instance_id, action, arg="", other=""):
+        mgr = self._instance_mgr
+        if action == "list":
+            return center.world_action(mgr.get_mc_dir(instance_id), action)
+        ids = {instance_id}
+        if action == "copy":
+            ids.add(other)
+        with self._task_lock:
+            if ids.intersection(self._maintenance) or ids.intersection(self._launch_cancel_events) or ids.intersection(self._launcher.get_running_instances()):
+                raise ValueError("Сначала остановите игру и дождитесь завершения операций")
+            self._maintenance.update(ids)
+        try:
+            root = mgr.get_mc_dir(instance_id)
+            if action in ("enable","disable"):
+                return center.batch(mgr, instance_id, arg, action == "enable")
+            if action == "restore":
+                return world_tools.restore_world_backup(root, mgr.get_instance_dir(instance_id), arg)
+            if action == "snapshot":
+                library.checkpoint(mgr, instance_id, "До восстановления", filename)
+                return mgr.restore_instance_snapshot(instance_id, arg)
+            if action == "size":
+                return sum(f.stat().st_size for f in center.child(root/"saves", arg).rglob("*") if f.is_file())
+            return center.world_action(root, action, arg, mgr.get_mc_dir(other) if action=="copy" else None)
+        finally:
+            with self._task_lock:
+                self._maintenance.difference_update(ids)
+            if action in ("enable","disable","snapshot"):
+                self._emit_instances_updated()
+
     def list_worlds(self, instance_id: str) -> list[dict[str, Any]]:
         return world_tools.list_worlds(
             self._instance_mgr.get_mc_dir(instance_id),
@@ -1071,11 +1227,7 @@ class NovaAPI:
         )
 
     def restore_world_backup(self, instance_id: str, filename: str) -> str:
-        return world_tools.restore_world_backup(
-            self._instance_mgr.get_mc_dir(instance_id),
-            self._instance_mgr.get_instance_dir(instance_id),
-            filename,
-        )
+        return self.center_action(instance_id, "restore", filename)
 
     def delete_world_backup(self, instance_id: str, filename: str) -> bool:
         world_tools.delete_world_backup(self._instance_mgr.get_instance_dir(instance_id), filename)
@@ -1154,9 +1306,7 @@ class NovaAPI:
         return self._instance_mgr.create_instance_snapshot(instance_id, label)
 
     def restore_instance_snapshot(self, instance_id: str, filename: str) -> dict[str, Any]:
-        inst = self._instance_mgr.restore_instance_snapshot(instance_id, filename)
-        self._emit_instances_updated()
-        return inst
+        return self.center_action(instance_id, "snapshot", filename)
 
     def delete_instance_snapshot(self, instance_id: str, filename: str) -> list[dict[str, Any]]:
         return self._instance_mgr.delete_instance_snapshot(instance_id, filename)
@@ -1227,7 +1377,10 @@ class NovaAPI:
     # ---- App Auto-Updater ----
 
     def check_app_update(self, force: bool = False) -> dict[str, Any]:
-        return app_updater.check_for_update(APP_VERSION, force=bool(force))
+        return app_updater.check_for_update(APP_VERSION, force=bool(force), channel=load_settings().get("release_channel","stable"))
+
+    def library_releases(self):
+        return app_updater.releases()
 
     def install_app_update(self, release_info: dict[str, Any] | None = None) -> bool:
         def _worker() -> None:
@@ -1237,8 +1390,12 @@ class NovaAPI:
                 )
 
             try:
+                tag = (release_info or {}).get("tag_name","")
+                info = app_updater.check_for_update(APP_VERSION, force=True, tag=tag)
+                if not info.get("ok"):
+                    raise ValueError(info.get("error"))
                 res = app_updater.download_and_apply_update(
-                    release_info=release_info,
+                    release_info=info,
                     on_progress=_on_prog,
                     on_exit_request=lambda: threading.Timer(0.25, self.exit_app).start(),
                 )
@@ -1313,8 +1470,7 @@ class NovaAPI:
         icon: str = "",
     ) -> dict[str, Any]:
         cancel_ev = threading.Event()
-        self._active_task_cancel = cancel_ev
-        self._emit_progress("Развёртывание пресета...", 10, 100, cancellable=True)
+        self._task_progress(cancel_ev, "Развёртывание пресета...", 10, 100)
         try:
             res = self._preset_mgr.deploy_preset(
                 preset_id=preset_id,
@@ -1325,7 +1481,7 @@ class NovaAPI:
                 loader_version=loader_version,
                 cover=cover,
                 icon=icon,
-                progress_cb=self._emit_progress,
+                progress_cb=partial(self._task_progress, cancel_ev),
                 cancel_event=cancel_ev,
             )
             self._emit_instances_updated()
@@ -1334,32 +1490,27 @@ class NovaAPI:
             self._emit_instances_updated()
             return {"cancelled": True, "installed": [], "skipped": []}
         finally:
-            if self._active_task_cancel is cancel_ev:
-                self._active_task_cancel = None
-            self._emit_progress("", 0, 0, cancellable=False)
+            self._finish_task(cancel_ev)
 
     # ---- Launch & Process Control ----
 
     def cancel_active_task(self) -> bool:
-        hit = False
-        if self._active_task_cancel is not None:
-            self._active_task_cancel.set()
-            hit = True
-        for ev in list(self._launch_cancel_events.values()):
-            ev.set()
-            hit = True
-        if hit:
-            self._emit_progress("Прерывание...", 0, 100, cancellable=False)
-        return hit
+        with self._task_lock:
+            event = next(reversed(self._tasks), None)
+            if event is None:
+                return False
+            event.set()
+        self._emit_progress("", 0, 0, force=True)
+        return True
 
     def cancel_instance_launch(self, instance_id: str) -> bool:
-        ev = self._launch_cancel_events.get(instance_id)
-        if ev is not None:
-            ev.set()
-            if self._active_task_cancel is ev:
-                self._emit_progress("Прерывание запуска...", 0, 100, cancellable=False)
-            return True
-        return False
+        with self._task_lock:
+            event = self._launch_cancel_events.get(instance_id)
+            if event is None:
+                return False
+            event.set()
+        self._emit_progress("", 0, 0, force=True)
+        return True
 
     def launch_instance(
         self,
@@ -1367,14 +1518,13 @@ class NovaAPI:
         quick_play_world: str = "",
         quick_play_server: str = "",
     ) -> bool:
-        if instance_id in self._launching_ids:
-            return False
-        self._manual_stops.discard(instance_id)
-        self._last_launch_opts[instance_id] = (quick_play_world, quick_play_server)
-        cancel_ev = threading.Event()
-        self._launch_cancel_events[instance_id] = cancel_ev
-        self._launching_ids.add(instance_id)
-        self._active_task_cancel = cancel_ev
+        with self._task_lock:
+            if instance_id in self._maintenance or instance_id in self._launch_cancel_events or instance_id in self._launcher.get_running_instances():
+                return False
+            cancel_ev = threading.Event()
+            self._launch_cancel_events[instance_id] = cancel_ev
+            self._manual_stops.discard(instance_id)
+            self._last_launch_opts[instance_id] = (quick_play_world, quick_play_server)
 
         try:
             inst = self._instance_mgr.get_instance(instance_id)
@@ -1384,23 +1534,34 @@ class NovaAPI:
         except Exception:
             pass
 
-        def on_started() -> None:
-            self._launching_ids.discard(instance_id)
-            self._launch_cancel_events.pop(instance_id, None)
-            if self._active_task_cancel is cancel_ev:
-                self._active_task_cancel = None
-            self._emit_progress("", 0, 0, cancellable=False)
+        def finish_preparation() -> None:
+            # The game may exit after a new launch of the same instance has begun.
+            with self._task_lock:
+                if self._launch_cancel_events.get(instance_id) is not cancel_ev:
+                    return
+                del self._launch_cancel_events[instance_id]
+            self._finish_task(cancel_ev)
             self._emit_instances_updated()
 
         def runner() -> None:
             try:
-                self._emit_progress("Подготовка запуска...", 5, 100, cancellable=True)
+                self._task_progress(cancel_ev, "Подготовка запуска...", 5, 100)
+                if load_settings().get("nova_backup"):
+                    root = self._instance_mgr.get_mc_dir(instance_id)
+                    worlds = self.list_worlds(instance_id)
+                    for n, world in enumerate(worlds):
+                        if cancel_ev.is_set():
+                            raise InterruptedError()
+                        self._task_progress(cancel_ev, "ZIP · " + world["folder"], n, len(worlds))
+                        world_tools.create_world_backup(root, root.parent, world["folder"])
+                if cancel_ev.is_set():
+                    raise InterruptedError()
                 self._launcher.launch_instance(
                     instance_id=instance_id,
-                    progress_cb=self._emit_progress,
+                    progress_cb=partial(self._task_progress, cancel_ev),
                     log_cb=self._emit_log,
                     exit_cb=lambda code, secs: self._on_game_exit(instance_id, code, secs),
-                    started_cb=on_started,
+                    started_cb=finish_preparation,
                     cancel_event=cancel_ev,
                     quick_play_world=quick_play_world,
                     quick_play_server=quick_play_server,
@@ -1416,12 +1577,7 @@ class NovaAPI:
                 if not self._launcher.get_running_instances():
                     self._discord.set_activity("В меню лаунчера", "Выбирает сборку")
             finally:
-                self._launching_ids.discard(instance_id)
-                self._launch_cancel_events.pop(instance_id, None)
-                if self._active_task_cancel is cancel_ev:
-                    self._active_task_cancel = None
-                self._emit_progress("", 0, 0, cancellable=False)
-                self._emit_instances_updated()
+                finish_preparation()
 
         threading.Thread(target=runner, daemon=True).start()
         self._emit_instances_updated()
@@ -1430,6 +1586,10 @@ class NovaAPI:
     def _on_game_exit(self, instance_id: str, code: int, elapsed_secs: int) -> None:
         was_manual = instance_id in self._manual_stops
         self._manual_stops.discard(instance_id)
+        try:
+            center.record_session(instance_id, elapsed_secs, code, was_manual)
+        except OSError as exc:
+            self._emit_log(str(exc))
         self._emit_log(f"[NovaPrism] Процесс игры завершён (код {code}, сессия {elapsed_secs} сек).")
         if not self._launcher.get_running_instances():
             self._discord.set_activity("В меню лаунчера", "Выбирает сборку")
@@ -1448,6 +1608,8 @@ class NovaAPI:
     def stop_instance(self, instance_id: str, force: bool = False) -> bool:
         self._manual_stops.add(instance_id)
         ok = self._launcher.stop_instance(instance_id, force=bool(force))
+        if not ok:
+            self._manual_stops.discard(instance_id)
         self._emit_instances_updated()
         return ok
 
@@ -1457,33 +1619,17 @@ class NovaAPI:
                 self._emit_progress("Перезапуск сборки...", 35, 100)
                 self._manual_stops.add(instance_id)
                 self._launcher.stop_instance(instance_id, force=True)
-                self._launcher.wait_instance_exit(instance_id, timeout_s=6.0)
+                if not self._launcher.wait_instance_exit(instance_id, timeout_s=6.0):
+                    self._manual_stops.discard(instance_id)
+                    raise RuntimeError("Игра не завершилась за 6 секунд. Повторите перезапуск.")
                 self._emit_instances_updated()
                 time.sleep(0.35)
                 qw, qs = self._last_launch_opts.get(instance_id, ("", ""))
-                self.launch_instance(instance_id, qw, qs)
+                if not self.launch_instance(instance_id, qw, qs):
+                    self._emit_progress("", 0, 0)
             except Exception as exc:
                 self._emit_progress("", 0, 0)
                 self._emit_toast(str(exc), "error")
-
-        threading.Thread(target=_worker, daemon=True).start()
-        return True
-
-    def force_app_update(self) -> bool:
-        def _worker() -> None:
-            def _on_prog(pct: float, stage: str, detail: str) -> None:
-                self._eval(
-                    f"window.novaOnUpdateProgress({pct:.1f}, {json.dumps(stage)}, {json.dumps(detail)})"
-                )
-
-            try:
-                res = app_updater.force_update_from_main(
-                    on_progress=_on_prog,
-                    on_exit_request=lambda: threading.Timer(0.25, self.exit_app).start(),
-                )
-                self._eval(f"window.novaOnUpdateStarted({json.dumps(res)})")
-            except Exception as exc:
-                self._eval(f"window.novaOnUpdateError({json.dumps(str(exc))})")
 
         threading.Thread(target=_worker, daemon=True).start()
         return True

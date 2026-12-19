@@ -6,10 +6,7 @@ import concurrent.futures
 import re
 import time
 import uuid
-from pathlib import Path
 from typing import Any, Callable
-
-import requests
 
 from .config import DATA_DIR, ensure_dirs, load_json, save_json
 from .instances import InstanceManager

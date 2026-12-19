@@ -12,6 +12,7 @@
     "Моды и Пакеты": "Mods & Packs",
     "Карты аккаунтов": "Account Cards",
     "Консоль": "Console",
+    "Центр управления": "Control Center",
     "Настройки": "Settings",
     "Нет аккаунта": "No Account",
     "Нажмите для входа": "Click to sign in",

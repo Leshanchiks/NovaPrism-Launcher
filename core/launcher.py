@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from collections import deque
 import json
-import os
 import shlex
 import shutil
 import subprocess
 import threading
 import time
+from .library import Sessions, checkpoint
 from pathlib import Path
 from typing import Any, Callable
 
@@ -60,18 +60,36 @@ class GameLauncher:
         self.instance_mgr = instance_mgr
         self.account_mgr = account_mgr
         self.mod_repo = mod_repo
+        self.sessions = Sessions()
         self.running_processes: dict[str, subprocess.Popen[str]] = {}
         self.last_logs: dict[str, deque[str]] = {}
 
     def get_minecraft_versions(self, include_snapshots: bool = False) -> list[dict[str, str]]:
         """Fetch Mojang version list with local short-lived caching."""
         cached = load_json(VERSION_CACHE_PATH, {})
-        now = int(time.time())
-        versions = cached.get("versions", [])
-        if not versions or now - cached.get("fetched_at", 0) > VERSION_CACHE_TTL:
-            raw = mll.utils.get_version_list()
-            versions = [{"id": v["id"], "type": v["type"]} for v in raw]
-            save_json(VERSION_CACHE_PATH, {"fetched_at": now, "versions": versions})
+        if not isinstance(cached, dict):
+            cached = {}
+        now = time.time()
+        versions = cached.get("versions")
+        if not isinstance(versions, list):
+            versions = []
+        versions = [v for v in versions if isinstance(v, dict) and v.get("id") and v.get("type")]
+        fetched = cached.get("fetched_at", 0)
+        if not versions or not isinstance(fetched, (int, float)) or now - fetched > VERSION_CACHE_TTL:
+            try:
+                fresh = [{"id": v["id"], "type": v["type"]} for v in mll.utils.get_version_list()]
+                if not any(v["type"] == "release" for v in fresh):
+                    raise ValueError("В списке Minecraft нет релизов")
+            except Exception:
+                if not versions:
+                    raise
+                # Keep the old timestamp so the next request can retry.
+            else:
+                versions = fresh
+                try:
+                    save_json(VERSION_CACHE_PATH, {"fetched_at": now, "versions": versions})
+                except OSError:
+                    pass  # The downloaded list is usable even if the cache is read-only.
 
         if include_snapshots:
             return [v for v in versions if v["type"] in ("release", "snapshot")]
@@ -337,6 +355,7 @@ class GameLauncher:
         quick_play_server: str = "",
     ) -> None:
         """Prepare files, optionally auto-update mods, and launch Minecraft in a tracked subprocess."""
+        launch_start = time.monotonic()
         if instance_id in self.running_processes and self.running_processes[instance_id].poll() is None:
             raise RuntimeError("Эта сборка уже запущена!")
 
@@ -357,6 +376,7 @@ class GameLauncher:
                 if check["updates_count"] > 0:
                     if log_cb:
                         log_cb(f"[NovaPrism] Найдено обновлений: {check['updates_count']}. Обновляем...")
+                    checkpoint(self.instance_mgr, instance_id, "Автообновление")
                     res = self.mod_repo.apply_updates(
                         instance_id,
                         progress_cb=lambda msg: progress_cb(msg, 50, 100) if progress_cb else None,
@@ -443,6 +463,7 @@ class GameLauncher:
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         self.running_processes[instance_id] = proc
+        self.sessions.begin(instance_id, proc, launch_start, mc_dir, [launch_version,ram_mb])
         if started_cb:
             started_cb()
         log_buf: deque[str] = deque(maxlen=600)
@@ -452,11 +473,17 @@ class GameLauncher:
             for line in proc.stdout:
                 clean = line.rstrip("\r\n")
                 log_buf.append(clean)
+                self.sessions.line(instance_id, clean)
                 if log_cb:
                     log_cb(clean)
 
         returncode = proc.wait()
-        self.running_processes.pop(instance_id, None)
+        try:
+            self.sessions.finish(instance_id, returncode)
+        except (OSError, ValueError, TypeError):
+            pass
+        if self.running_processes.get(instance_id) is proc:
+            self.running_processes.pop(instance_id, None)
         elapsed = max(0, int(time.time() - started_at))
         try:
             latest_inst = self.instance_mgr.get_instance(instance_id)

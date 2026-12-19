@@ -10,6 +10,9 @@ import socket
 import struct
 import time
 import zipfile
+import tempfile
+import uuid
+from . import center
 from pathlib import Path
 from typing import Any
 
@@ -94,6 +97,11 @@ def list_worlds(mc_dir: Path, inst_dir: Path) -> list[dict[str, Any]]:
     if not saves_dir.exists():
         return []
     backups_dir = inst_dir / "backups"
+    counts = {}
+    if backups_dir.exists():
+        for item in backups_dir.glob("*.zip"):
+            key = item.stem.rpartition("__")[0]
+            counts[key] = counts.get(key, 0) + 1
     worlds: list[dict[str, Any]] = []
 
     for entry in sorted(saves_dir.iterdir(), key=lambda p: p.name.lower()):
@@ -120,11 +128,7 @@ def list_worlds(mc_dir: Path, inst_dir: Path) -> list[dict[str, Any]]:
         icon_path = entry / "icon.png"
         icon_url = f"{icon_path.as_uri()}?v={int(icon_path.stat().st_mtime)}" if icon_path.exists() else ""
 
-        backup_count = 0
-        if backups_dir.exists():
-            prefix = f"{entry.name}__"
-            backup_count = sum(1 for b in backups_dir.iterdir() if b.is_file() and b.name.startswith(prefix))
-
+        backup_count = counts.get(entry.name, 0)
         worlds.append(
             {
                 "folder": entry.name,
@@ -141,14 +145,14 @@ def list_worlds(mc_dir: Path, inst_dir: Path) -> list[dict[str, Any]]:
 
 
 def create_world_backup(mc_dir: Path, inst_dir: Path, world_folder: str) -> dict[str, Any]:
-    src = mc_dir / "saves" / world_folder
+    src = center.child(mc_dir / "saves", world_folder)
     if not src.exists():
         raise ValueError("Папка мира не найдена.")
     backups_dir = inst_dir / "backups"
     backups_dir.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d_%H%M%S")
-    zip_path = backups_dir / f"{world_folder}__{stamp}.zip"
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+    zip_path = backups_dir / f"{world_folder}__{stamp}-{uuid.uuid4().hex[:8]}.zip"
+    with center.archive(zip_path, compression=zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         for file in src.rglob("*"):
             if file.is_file() and file.name != "session.lock":
                 zf.write(file, arcname=file.relative_to(src))
@@ -163,9 +167,9 @@ def list_world_backups(inst_dir: Path, world_folder: str = "") -> list[dict[str,
     for f in sorted(backups_dir.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
         if not f.is_file() or f.suffix.lower() != ".zip":
             continue
-        if world_folder and not f.name.startswith(f"{world_folder}__"):
+        if world_folder and f.stem.rpartition("__")[0] != world_folder:
             continue
-        parts = f.name.split("__", 1)
+        parts = f.name.rsplit("__", 1)
         out.append(
             {
                 "filename": f.name,
@@ -178,18 +182,22 @@ def list_world_backups(inst_dir: Path, world_folder: str = "") -> list[dict[str,
 
 
 def restore_world_backup(mc_dir: Path, inst_dir: Path, filename: str) -> str:
-    zip_path = inst_dir / "backups" / filename
-    if not zip_path.exists():
-        raise ValueError("Файл бэкапа не найден.")
-    world_folder = filename.split("__", 1)[0]
-    target = mc_dir / "saves" / world_folder
-    if target.exists():
-        import shutil
-        shutil.rmtree(target)
-    target.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(zip_path, "r") as zf:
-        zf.extractall(target)
-    return world_folder
+    archive = center.child(inst_dir / "backups", filename)
+    folder = filename.rpartition("__")[0]
+    saves = mc_dir / "saves"
+    saves.mkdir(exist_ok=True)
+    dest = center.child(saves, folder)
+    with tempfile.TemporaryDirectory(dir=mc_dir) as tmp:
+        stage = Path(tmp)/"world"
+        with zipfile.ZipFile(archive) as z:
+            if "level.dat" not in z.namelist() or not z.getinfo("level.dat").file_size:
+                raise ValueError("Нет данных мира в архиве")
+            z.extractall(stage)
+        if dest.exists():
+            create_world_backup(mc_dir, inst_dir, folder)
+        with center.replace_set([(stage, dest)], mc_dir):
+            pass
+    return folder
 
 
 def delete_world_backup(inst_dir: Path, filename: str) -> None:
@@ -322,7 +330,7 @@ def ping_minecraft_server(address: str, timeout: float = 2.5) -> dict[str, Any]:
 
 # ---- Screenshots, Resource Packs, Shaders ----
 
-def list_screenshots(mc_dir: Path) -> list[dict[str, Any]]:
+def list_screenshots(mc_dir: Path, limit=120) -> list[dict[str, Any]]:
     ss_dir = mc_dir / "screenshots"
     if not ss_dir.exists():
         return []
@@ -340,7 +348,7 @@ def list_screenshots(mc_dir: Path) -> list[dict[str, Any]]:
             "size_bytes": f.stat().st_size,
             "created_at": int(f.stat().st_mtime),
         }
-        for f in files[:120]
+        for f in files[:limit]
     ]
 
 

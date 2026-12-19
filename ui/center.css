@@ -1,0 +1,67 @@
+body.nc-eco * {animation-duration:0s!important;transition:none!important}
+body.nc-sky .view.active {position:relative;isolation:isolate}
+body.nc-sky .view.active::before {content:"";position:absolute;inset:0;pointer-events:none;z-index:-1;background-image:radial-gradient(var(--accent) 1px,transparent 1.5px),radial-gradient(white .7px,transparent 1px);background-size:83px 83px,131px 131px;opacity:.32;animation:nc-stars 65s linear infinite}
+@keyframes nc-stars {to{background-position:83px 83px,0 131px}}
+body[data-anim=off].nc-sky .view.active::before,body.nc-eco.nc-sky .view.active::before {animation:none}
+@media(max-width:980px){.nc-grid{grid-template-columns:1fr}}
+body.nc-pointer button, body.nc-pointer .nc-mod {cursor:var(--nc-pointer)!important}
+#view-center {max-width:1200px;margin:auto;line-height:1.45;container-type:inline-size}
+#view-center .view-header {align-items:center;margin-bottom:18px}
+#nc-monitor {display:inline-flex;align-items:center;gap:8px;font-variant-numeric:tabular-nums;white-space:nowrap}
+#nc-monitor:not(:empty)::before {content:"";width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 10px var(--accent-glow)}
+#view-center .nc-rail {overflow-x:auto;scrollbar-width:thin;margin-bottom:18px}
+#nc-tabs {display:flex;width:100%;min-width:max-content;padding:4px}
+#nc-tabs .seg-btn {flex:1 0 auto;padding:9px 13px}
+#nc-tabs .seg-btn:active {transform:scale(.95)}
+#nc-body,.nc-grid {display:grid;gap:16px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.nc-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+#view-center article {
+  min-width:0;overflow-wrap:anywhere;border:1px solid var(--border-subtle);border-radius:var(--radius-md);
+  padding:19px 21px;background:linear-gradient(125deg,rgba(255,255,255,.025),transparent 55%),var(--bg-card);
+  box-shadow:inset 0 1px rgba(255,255,255,.025);transition:border-color var(--transition),box-shadow var(--transition)
+}
+#view-center article:hover {border-color:var(--border-strong);box-shadow:0 7px 22px -12px #0006}
+#view-center h3 {display:flex;align-items:center;gap:9px;margin:0 0 12px;font-size:15px;font-weight:650;letter-spacing:-.015em}
+#view-center h3::before {content:"";width:3px;height:14px;border-radius:4px;background:linear-gradient(var(--accent),var(--accent-2))}
+#view-center :is(small,p),.nc-loading {color:var(--text-secondary);font-size:13px}
+#view-center article p {margin:6px 0 12px}
+#view-center .nc-tools {display:flex;flex-wrap:wrap;align-items:center;gap:9px;margin:12px 0;font-size:13px}
+#view-center .nc-tools:last-child {margin-bottom:0}
+#nc-filters:not(:empty) {margin-bottom:16px}
+#view-center .nc-tools :is(select,input) {flex:1;min-width:110px;width:auto;max-width:100%;background:var(--bg-base);color:var(--text-primary);padding:10px 12px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);transition:border-color var(--transition),box-shadow var(--transition)}
+#view-center .nc-tools :is(select,input):focus {outline:0;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-glow)}
+#view-center :is(#nc-save,#nc-ram,#nc-enable) {background:linear-gradient(125deg,var(--accent),var(--accent-2));color:var(--on-accent);border-color:transparent}
+#view-center button:disabled {opacity:.5}
+#view-center .btn:active {transform:scale(.965)}
+.nc-row,.nc-mod:not([hidden]) {display:flex;align-items:center;gap:12px;padding:11px 8px;margin:0 -8px;font-size:13px;border-radius:9px;transition:background var(--transition),color var(--transition)}
+.nc-row {justify-content:space-between}
+.nc-row:hover,.nc-mod:hover {background:var(--bg-card-hover)}
+.nc-row strong {text-align:right;color:var(--text-secondary);font-weight:500;font-variant-numeric:tabular-nums}
+.nc-mod {cursor:pointer}
+.nc-mod small {margin-left:auto}
+.nc-mod input[type=checkbox] {width:16px;height:16px;accent-color:var(--accent);flex:none}
+#view-center .nc-mod input[id] {appearance:none;order:2;margin:0 0 0 auto;width:36px;height:21px;border-radius:14px;padding:3px;background:var(--border-strong);border:none;cursor:pointer;transition:background .22s}
+.nc-mod input[id]::before {display:block;content:"";width:15px;height:15px;border-radius:50%;background:white;box-shadow:0 2px 4px #0003;transition:transform .26s cubic-bezier(.22,1,.36,1)}
+#view-center .nc-mod input[id]:checked {background:var(--accent)}
+.nc-mod input[id]:checked::before {transform:translateX(15px)}
+.nc-time {font-size:36px;line-height:1.3;font-weight:700;letter-spacing:-.04em;margin:16px 0 12px;color:var(--accent)}
+#view-center .nc-grid article:has(.nc-time) {background:radial-gradient(ellipse at 105% -45%,var(--accent-glow),transparent 68%),var(--bg-card)}
+.nc-chart {display:flex;justify-content:space-around;align-items:end;height:134px;font-size:12px;margin-bottom:12px;color:var(--text-secondary);background:repeating-linear-gradient(0deg,transparent 0 33px,var(--border-subtle) 33px 34px)}
+.nc-chart div {text-align:center;flex:1}
+#view-center .nc-chart small {font-size:11px}
+.nc-chart i {display:block;margin:6px auto;width:50%;max-width:32px;border-radius:6px 6px 3px 3px;background:linear-gradient(var(--accent),var(--accent-2));transform-origin:bottom;transition:filter .2s}
+.nc-chart div:hover i {filter:brightness(1.25)}
+.nc-goal {border-radius:18px;padding:6px 12px;background:var(--bg-base);color:var(--text-secondary);font-size:12px}
+.nc-goal.earned {background:var(--accent-glow);color:var(--accent)}
+@container(max-width:740px){.nc-grid{grid-template-columns:minmax(0,1fr)}#view-center .view-header{align-items:flex-start;flex-direction:column;gap:8px}}
+@keyframes nc-enter {from{opacity:0;transform:translateY(9px)}to{opacity:1;transform:none}}
+@keyframes nc-grow {from{transform:scaleY(0)}to{transform:scaleY(1)}}
+@keyframes nc-wait {from{opacity:0}to{opacity:1}}
+@media(prefers-reduced-motion:no-preference){
+ body:not([data-anim=off]):not(.nc-eco) #nc-body article {animation:nc-enter .32s cubic-bezier(.22,1,.36,1) var(--delay,0ms) backwards}
+ body:not([data-anim=off]):not(.nc-eco) #nc-filters .nc-tools {animation:nc-enter .23s ease-out}
+ body:not([data-anim=off]):not(.nc-eco) .nc-chart i {animation:nc-grow .5s cubic-bezier(.22,1,.36,1) .12s backwards}
+ .nc-loading {animation:nc-wait .15s .13s backwards}
+}
+body[data-anim=off] #view-center *,body.nc-eco #view-center *,body[data-anim=off] #view-center *::before,body.nc-eco #view-center *::before {transition:none!important;animation:none!important}
+@media(prefers-reduced-motion:reduce){#view-center *,#view-center *::before{transition:none!important;animation:none!important}}

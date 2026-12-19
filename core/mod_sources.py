@@ -397,6 +397,11 @@ class ModRepository:
             self._thread_local.session = sess
         return sess
 
+    def _cache_details(self, key, result):
+        if len(self._details_cache)>=96 and key not in self._details_cache:
+            self._details_cache.pop(next(iter(self._details_cache)))
+        self._details_cache[key] = (time.time(),result)
+
     def _get_inflight_lock(self, instance_id: str, source: str, project_id: str) -> threading.Lock:
         key = (instance_id, source, str(project_id))
         with self._inflight_guard:
@@ -527,7 +532,12 @@ class ModRepository:
         payload = {"items": results, "total": total_hits, "has_more": has_more, "errors": errors}
         if not errors:
             with self._cache_lock:
-                self._search_cache[cache_key] = (time.time(), payload)
+                now = time.time()
+                if len(self._search_cache) >= 64:
+                    self._search_cache = {k:v for k,v in self._search_cache.items() if now-v[0]<30}
+                    if len(self._search_cache) >= 64:
+                        self._search_cache.pop(next(iter(self._search_cache)))
+                self._search_cache[cache_key] = (now, payload)
         return payload
 
     def _search_modrinth(
@@ -763,7 +773,7 @@ class ModRepository:
                 "versions": versions,
             }
             with self._cache_lock:
-                self._details_cache[cache_key] = (time.time(), result)
+                self._cache_details(cache_key, result)
             return result
 
         # CurseForge — fetch metadata & files concurrently
@@ -860,7 +870,7 @@ class ModRepository:
             "versions": versions,
         }
         with self._cache_lock:
-            self._details_cache[cache_key] = (time.time(), result)
+            self._cache_details(cache_key, result)
         return result
 
     def install_content(

@@ -263,10 +263,12 @@ function switchView(viewName) {
   document.querySelectorAll(".view").forEach((v) => {
     v.classList.toggle("active", v.id === `view-${viewName}`);
   });
+  window.novaCenterSwitch?.();
+  window.libraryVisibility?.();
   _syncAllSegmentedSliders(true);
   _syncAllRangeFills();
   requestAnimationFrame(() => _syncAllSegmentedSliders(true));
-  if (viewName === "mods") {
+  if (viewName === "mods" && state.lastModItems.length) {
     refreshTargetInstalledCatalog().then(() => {
       if (state.lastModItems.length) renderModResults(state.lastModItems);
     });
@@ -325,6 +327,7 @@ function renderGlobalTopPill() {
     const en = _isEn();
     const elapsed = _formatElapsedMmSs(Date.now() - state.gameSessionStartedAt);
     txt.textContent = en ? `Running: ${name} · ${elapsed}` : `В игре: ${name} · ${elapsed}`;
+    window.libraryStage?.(runningId,txt);
     pill.dataset.runningId = runningId;
     pill.classList.remove("hidden");
     pill.classList.add("running-mode");
@@ -365,27 +368,33 @@ window.novaOnProgress = function (status, progress, max, cancellable = false) {
   renderGlobalTopPill();
 };
 
+const LOG_LIMIT = 1500;
 const _logPending = [];
 let _logFlushScheduled = false;
 
-window.novaOnLog = function (line) {
-  state.logs.push(line);
-  if (state.logs.length > 1500) state.logs.shift();
-  _logPending.push(line);
-  if (!_logFlushScheduled) {
-    _logFlushScheduled = true;
-    setTimeout(() => {
-      _logFlushScheduled = false;
-      const batch = _logPending.splice(0, _logPending.length);
-      if (batch.length) renderConsoleBatch(batch);
-    }, 70);
+window.novaOnLogs = function (lines) {
+  if (!lines.length) return;
+  const tail = lines.length > LOG_LIMIT ? lines.slice(-LOG_LIMIT) : lines;
+  for (const buffer of [state.logs, _logPending]) {
+    buffer.push(...tail);
+    if (buffer.length > LOG_LIMIT) buffer.splice(0, buffer.length - LOG_LIMIT);
   }
+  if (_logFlushScheduled) return;
+  _logFlushScheduled = true;
+  requestAnimationFrame(() => {
+    _logFlushScheduled = false;
+    if (_logPending.length) renderConsoleBatch(_logPending.splice(0));
+  });
 };
+
+window.novaOnLog = (line) => window.novaOnLogs([line]);
 
 window.novaOnInstancesUpdated = function (instances, runningIds, launchingIds = null) {
   state.instances = instances || state.instances;
   state.runningInstances = runningIds || state.runningInstances;
+  window.novaCenterMode?.();
   if (Array.isArray(launchingIds)) state.launchingInstances = launchingIds;
+  window.libraryChanged?.();
   renderInstances();
   renderTargetInstanceSelect();
   updateRunningBadge();
@@ -962,6 +971,7 @@ async function refreshDetailLoaderVersions(preferredVer = "") {
 }
 
 window.openInstanceDetail = async (id, initialTab = "mods") => {
+  document.getElementById("detail-mod-filter").value="";
   state.detailInstanceId = id;
   const inst = state.instances.find((i) => i.id === id);
   if (!inst) return;
@@ -1134,7 +1144,10 @@ async function refreshDetailServers() {
   const box = document.getElementById("detail-servers-list");
   box.innerHTML = `<div class="muted">${en ? "Pinging servers from servers.dat..." : "Пингуем серверы из servers.dat..."}</div>`;
   try {
-    const servers = await api().list_servers_with_ping(state.detailInstanceId);
+    const owner=state.detailInstanceId;
+    const servers = await api().list_servers_with_ping(owner);
+    if(owner!==state.detailInstanceId) return;
+    window.libraryServers?.(box,owner,servers);
     if (!servers.length) {
       box.innerHTML = `<div class="empty-state"><h3>${en ? "No servers found" : "Серверы не найдены"}</h3><p>${en ? "Add servers in Minecraft multiplayer — they will appear here with online status and quick join." : "Добавьте серверы в мультиплеере Minecraft — они автоматически появятся здесь с онлайном и быстрым входом."}</p></div>`;
       return;
@@ -1258,6 +1271,7 @@ window.openScreenshotLightbox = (idx) => {
   const s = (state._detailScreenshots || [])[idx];
   if (!s) return;
   state.activeScreenshot = s;
+  window.libraryShot?.(state.detailInstanceId,s);
   document.getElementById("ss-view-title").textContent = s.filename;
   document.getElementById("ss-view-meta").textContent = `${formatBytes(s.size_bytes)} · ${new Date(s.created_at * 1000).toLocaleString()}`;
   document.getElementById("ss-view-img").src = s.url;
@@ -1600,16 +1614,24 @@ function _catalogIdentityKeys(entry) {
   return keys;
 }
 
+const catalogPending = new Map();
+let catalogSequence = 0;
 async function refreshTargetInstalledCatalog(instanceIdOverride = null) {
+  const seq = ++catalogSequence;
   const instId = instanceIdOverride || document.getElementById("mod-target-instance")?.value || state.instances[0]?.id || "";
   if (!instId || !api()?.get_installed_catalog) {
     state.targetInstalledCatalog = [];
     return state.targetInstalledCatalog;
   }
   try {
-    state.targetInstalledCatalog = (await api().get_installed_catalog(instId)) || [];
+    if (!catalogPending.has(instId)) {
+      const pending=api().get_installed_catalog(instId).finally(()=>catalogPending.delete(instId));
+      catalogPending.set(instId,pending);
+    }
+    const result=await catalogPending.get(instId);
+    if (seq===catalogSequence) state.targetInstalledCatalog=result||[];
   } catch (_) {
-    state.targetInstalledCatalog = [];
+    if (seq===catalogSequence) state.targetInstalledCatalog = [];
   }
   return state.targetInstalledCatalog;
 }
@@ -1691,7 +1713,9 @@ function findInstalledCatalogMatch(m) {
   return null;
 }
 
+let modSearchSequence=0;
 async function searchMods(resetPage = true) {
+  const sequence=++modSearchSequence;
   if (resetPage) state.filters.modPage = 0;
   const grid = document.getElementById("mods-results-grid");
   const noticeEl = document.getElementById("mods-source-notice");
@@ -1702,6 +1726,7 @@ async function searchMods(resetPage = true) {
     const preset = getActiveTargetPreset();
     const q = document.getElementById("mod-search-input").value.trim().toLowerCase();
     await refreshTargetInstalledCatalog();
+    if(sequence!==modSearchSequence)return;
     if (!preset) {
       renderModResults([]);
       grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><h3>${en ? "No preset selected" : "Пресет не выбран"}</h3><p>${en ? "Create or choose a preset to view mods added to it." : "Создайте или выберите пресет, чтобы посмотреть добавленные в него моды."}</p></div>`;
@@ -1774,6 +1799,7 @@ async function searchMods(resetPage = true) {
       ),
       refreshTargetInstalledCatalog(),
     ]);
+    if(sequence!==modSearchSequence)return;
     if (res.errors?.length) {
       if ((res.items || []).length > 0) {
         noticeEl.textContent = res.errors.join(" · ");
@@ -1790,6 +1816,7 @@ async function searchMods(resetPage = true) {
       document.querySelector(".main-content")?.scrollTo({ top: 0, behavior: "smooth" });
     }
   } catch (e) {
+    if(sequence!==modSearchSequence)return;
     grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><h3>${en ? "Search Error" : "Ошибка поиска"}</h3><p>${escapeHtml(e)}</p></div>`;
   }
 }
@@ -1835,7 +1862,7 @@ function renderModResults(items) {
 
       return `
     <div class="mod-card ${installed ? "is-installed" : ""}" style="--i:${Math.min(idx, 14)}" onclick="window.openModCard(${idx})">
-      <img class="mod-icon" src="${escapeHtml(m.icon_url || "assets/novaprism.svg")}" alt="" onerror="this.src='assets/novaprism.svg'" />
+      <img loading="lazy" decoding="async" class="mod-icon" src="${escapeHtml(m.icon_url || "assets/novaprism.svg")}" alt="" onerror="this.src='assets/novaprism.svg'" />
       <div class="mod-card-body">
         <div class="mod-card-top">
           <div class="mod-title">${escapeHtml(m.title)}</div>
@@ -2273,13 +2300,14 @@ function renderConsoleBatch(lines) {
     if (div) frag.appendChild(div);
   }
   box.appendChild(frag);
-  while (box.childElementCount > 1500) {
+  while (box.childElementCount > LOG_LIMIT) {
     box.removeChild(box.firstElementChild);
   }
   box.scrollTop = box.scrollHeight;
 }
 
 function rerenderConsole() {
+  _logPending.length = 0;
   const box = document.getElementById("console-output");
   box.innerHTML = "";
   renderConsoleBatch(state.logs);
@@ -2755,14 +2783,8 @@ async function initApp() {
   document.querySelectorAll(".nav-item").forEach((btn) => {
     btn.onclick = () => {
       switchView(btn.dataset.view);
-      if (btn.dataset.view === "mods") {
-        if (!document.getElementById("mods-results-grid").children.length) {
-          searchMods(true);
-        } else {
-          refreshTargetInstalledCatalog().then(() => {
-            if (state.lastModItems.length) renderModResults(state.lastModItems);
-          });
-        }
+      if (btn.dataset.view === "mods" && !document.getElementById("mods-results-grid").children.length) {
+        searchMods(true);
       }
     };
   });
@@ -2796,9 +2818,11 @@ async function initApp() {
   window.novaOnAccountsUpdated(boot.accounts);
   state.instances = boot.instances || [];
   state.runningInstances = boot.running_instances || [];
+  window.novaCenterMode?.();
   state.launchingInstances = boot.launching_instances || [];
   state.mcVersions = boot.mc_versions || [];
   state.presets = boot.presets || [];
+  window.libraryReady?.();
 
   // Populate MC version dropdowns
   const mcOpts = state.mcVersions.map((v) => `<option value="${escapeHtml(v.id)}">${escapeHtml(v.id)}</option>`).join("");
@@ -6132,6 +6156,7 @@ async function _refreshSnapshotsModalList() {
   box.innerHTML = `<div class="muted">${en ? "Loading..." : "Загрузка..."}</div>`;
   try {
     const items = await api().list_instance_snapshots(instId);
+    window.librarySnapshots?.(box,instId,items);
     if (!items.length) {
       box.innerHTML = `<div class="empty-state"><h3>${en ? "No snapshots yet" : "Снапшотов пока нет"}</h3><p>${en ? "Create a snapshot before installing new mods or changing loaders." : "Создайте снимок перед установкой новых модов или сменой загрузчика."}</p></div>`;
       return;

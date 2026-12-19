@@ -1,0 +1,44 @@
+#lib-open {position:absolute;right:9px;border-radius:6px;border:1px solid var(--border-strong);background:var(--bg-card);font:600 11px var(--font-main);padding:4px 7px;color:var(--text-secondary);cursor:pointer;transition:color var(--transition),background var(--transition)}
+#lib-open:hover {color:var(--accent);background:var(--bg-card-hover)}
+#instance-search {padding-right:68px}
+#lib-pins:not(:empty),.lib-row {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+#lib-pins:not(:empty) {margin:0 0 14px}
+#lib-pins button {max-width:230px;overflow:hidden}
+.lib-minimal #hero-instance-container {display:none}
+#lib-dialog {margin:auto;width:min(660px,92vw);max-height:88vh;padding:0;background:var(--bg-base);color:var(--text-primary);border:1px solid var(--border-strong);border-radius:var(--radius-lg);box-shadow:0 32px 100px #0009;overflow:hidden}
+#lib-dialog::backdrop {background:#02061299;backdrop-filter:blur(7px)}
+#lib-dialog section {background:radial-gradient(130% 60% at 100% -25%,var(--accent-glow),transparent),var(--bg-elevated)}
+#lib-dialog header {display:flex;align-items:center;gap:14px;padding:17px 22px;border-bottom:1px solid var(--border-subtle)}
+#lib-dialog header h2 {flex:1;overflow-wrap:anywhere;font-size:19px;letter-spacing:-.02em}
+#lib-dialog .lib-body {display:flex;flex-direction:column;align-items:stretch;gap:14px;padding:18px 22px;overflow:auto;max-height:70vh;font-size:14px}
+#lib-dialog .lib-body .lib-body {padding:0;overflow:visible}
+#lib-dialog .lib-body>* {flex-shrink:0}
+#lib-dialog :is(select,input:not([type=checkbox])) {border:1px solid var(--border-strong);background:var(--bg-base);color:var(--text-primary);padding:11px;border-radius:var(--radius-sm);min-width:0}
+#lib-dialog .lib-row :is(select,span){flex:1}
+#lib-dialog .lib-row {padding:5px 0}
+#lib-dialog label {display:flex;gap:10px;justify-content:space-between;align-items:center;cursor:pointer}
+#lib-dialog input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent)}
+.lib-list {display:grid;gap:3px;overflow:auto;max-height:48vh}
+.lib-result,.lib-thumb {background:transparent;color:var(--text-secondary);font:inherit;line-height:1.4;cursor:pointer;border:1px solid transparent;text-align:left;border-radius:var(--radius-sm);padding:11px 13px;overflow-wrap:anywhere;transition:background var(--transition),color var(--transition)}
+.lib-result:hover,.lib-thumb:hover,.lib-result.chosen {color:var(--text-primary);background:var(--bg-card-hover);border-color:var(--border-subtle)}
+.lib-result.chosen {box-shadow:inset 3px 0 var(--accent)}
+.lib-hit {outline:1px solid var(--accent)}
+.lib-photos {display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px}
+.lib-thumb {padding:6px}
+.lib-thumb img {width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px}
+.lib-photo {max-height:52vh;object-fit:contain;cursor:zoom-in}
+.lib-qr:empty {display:none}
+.lib-qr img {width:220px;display:block;margin:auto;border-radius:12px}
+.lib-pack {padding:26px;background:linear-gradient(130deg,#101524,#095755);border-radius:var(--radius-md);overflow-wrap:anywhere}
+.lib-pack p {margin-top:10px;color:#93efdf}
+.lib-graph {display:flex;align-items:flex-end;gap:2px;height:120px;border-bottom:1px solid var(--border-strong);background:repeating-linear-gradient(0deg,transparent 0 29px,var(--border-subtle) 29px 30px)}
+.lib-graph i {flex:1;max-width:20px;border-radius:4px 4px 0 0;background:linear-gradient(var(--accent),var(--accent-2))}
+#lib-dialog pre {font:13px/1.55 var(--font-main);white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text-secondary);margin:10px 0}
+#lib-dialog summary {cursor:pointer}
+body.lib-hidden *,body.lib-hidden *::before,body.lib-hidden *::after {animation-play-state:paused!important}
+@media(prefers-reduced-motion:no-preference){
+ body:not([data-anim=off]):not(.nc-eco) #lib-dialog[open] section {animation:lib-show .18s ease-out}
+ body:not([data-anim=off]):not(.nc-eco) .view.active {animation:nc-enter .24s ease-out}
+}
+
+@keyframes lib-show {from{opacity:.75;transform:translateY(6px)}to{opacity:1;transform:none}}
